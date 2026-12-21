@@ -25,7 +25,8 @@ export function createEmailApp({
   campaignService,
   googleAuth,
   rateLimitMiddleware,
-  checkReadiness
+  checkReadiness,
+  getDeadLetterQueueStats
 }) {
   const app = express();
   const campaignUpload = createAttachmentUploadMiddleware(config);
@@ -115,6 +116,66 @@ export function createEmailApp({
         code: error.code || 'DATABASE_ERROR'
       }));
       return res.status(503).json({ error: 'quota_data_unavailable' });
+    }
+  });
+
+  app.get('/api/audit/dispatches', requireWorkspaceUser, async (req, res) => {
+    const status = req.query.status === undefined ? 'all' : req.query.status;
+    const allowedStatuses = ['all', 'queued', 'processing', 'accepted', 'rejected'];
+    if (typeof status !== 'string' || !allowedStatuses.includes(status)) {
+      return res.status(400).json({ error: 'invalid_recipient_status' });
+    }
+
+    const limit = req.query.limit === undefined ? 100 : Number(req.query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      return res.status(400).json({ error: 'invalid_page_limit' });
+    }
+    const recipientCursor = req.query.recipientCursor === undefined
+      ? null
+      : req.query.recipientCursor;
+    const deadLetterCursor = req.query.deadLetterCursor === undefined
+      ? null
+      : req.query.deadLetterCursor;
+    for (const cursor of [recipientCursor, deadLetterCursor]) {
+      if (
+        cursor !== null &&
+        (
+          typeof cursor !== 'string' ||
+          !/^[1-9]\d{0,18}$/.test(cursor) ||
+          BigInt(cursor) > 9223372036854775807n
+        )
+      ) {
+        return res.status(400).json({ error: 'invalid_audit_cursor' });
+      }
+    }
+
+    try {
+      const [summary, recipients, deadLetters, deadLetterQueue] = await Promise.all([
+        campaignService.getDispatchStatusSummary(),
+        campaignService.getDispatchRecipients({
+          status,
+          cursor: recipientCursor,
+          limit
+        }),
+        campaignService.getDeadLetterEvents({
+          cursor: deadLetterCursor,
+          limit
+        }),
+        getDeadLetterQueueStats()
+      ]);
+      return res.json({
+        summary,
+        recipients,
+        deadLetters,
+        deadLetterQueue
+      });
+    } catch (error) {
+      console.error(JSON.stringify({
+        level: 'error',
+        event: 'dispatch_audit_read_failed',
+        code: error.code || 'DATABASE_ERROR'
+      }));
+      return res.status(503).json({ error: 'dispatch_audit_unavailable' });
     }
   });
 

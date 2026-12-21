@@ -154,6 +154,22 @@ td { color: #3c4c65; }
 .status-failed, .status-partial { background: #fff0e8; color: #a64e20; }
 .status-processing { background: #e9f1ff; color: #295eae; }
 .campaign-details { margin-top: 14px; color: #5d6e87; font-size: .82rem; }
+.audit-card { margin-top: 20px; scroll-margin-top: 20px; }
+.audit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.audit-note { margin: 0 0 16px; color: #61708a; font-size: .82rem; line-height: 1.5; }
+.audit-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.audit-summary-card { display: grid; gap: 8px; padding: 14px; border: 1px solid #e1e7f0; border-radius: 10px; background: #f8faff; }
+.audit-summary-card span { color: #61708a; font-size: .77rem; }
+.audit-summary-card strong { color: #263b5a; font-size: 1.35rem; }
+.audit-list-section { margin-top: 24px; }
+.audit-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
+.audit-list-heading h3 { margin: 0; color: #263b5a; font-size: 1rem; }
+.audit-filter { display: flex; align-items: center; gap: 8px; font-size: .8rem; }
+.audit-filter select { width: auto; min-width: 175px; padding: 7px 9px; }
+.audit-table td { white-space: normal; overflow-wrap: anywhere; }
+.audit-table td:first-child { min-width: 150px; }
+.audit-table td:nth-child(2) { min-width: 170px; }
+.audit-load-more { margin-top: 10px; }
 .batch-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 7px; margin-top: 8px; }
 .batch-item { padding: 8px; border-radius: 7px; background: #f4f6fa; }
 .recipient-log { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e8edf4; }
@@ -185,4 +201,7 @@ footer { padding: 20px 0 4px; color: #8290a4; font-size: .78rem; text-align: cen
   .login-card { margin-top: 5vh; padding: 23px; }
   .topbar { align-items: flex-start; }
   .sender-dashboard-heading { align-items: flex-start; flex-direction: column; }
+  .audit-list-heading { align-items: flex-start; flex-direction: column; }
+  .audit-filter { align-items: flex-start; flex-direction: column; width: 100%; }
+  .audit-filter select { width: 100%; }
 }

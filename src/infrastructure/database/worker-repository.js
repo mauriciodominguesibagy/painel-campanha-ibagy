@@ -3,6 +3,25 @@
 /** Cria operações transacionais de lote, destinatários e tentativas SMTP. */
 export function createPostgresWorkerRepository(pool) {
   return {
+    async recordDeadLetterEvent({ eventKey, messageId, batchId, failureCode }) {
+      await pool.query(
+        `INSERT INTO dead_letter_events
+           (event_key, message_id, batch_id, failure_code)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (event_key) DO NOTHING`,
+        [eventKey, messageId, batchId, failureCode]
+      );
+    },
+
+    async markDeadLetterPublished(eventKey) {
+      await pool.query(
+        `UPDATE dead_letter_events
+         SET queue_status = 'published', published_at = COALESCE(published_at, NOW())
+         WHERE event_key = $1`,
+        [eventKey]
+      );
+    },
+
     async resetProcessingBatch(batchId) {
       const result = await pool.query(
         `UPDATE campaign_batches

@@ -59,7 +59,7 @@
         <div id="sender-quotas" class="sender-grid"></div>
       </section>
 
-      <section class="section campaign-layout">
+      <section id="campaign-layout" class="section campaign-layout">
         <div class="form-card">
           <div class="section-heading">
             <div>
@@ -176,6 +176,7 @@
               <p class="eyebrow">HISTÓRICO</p>
               <h2>Campanhas recentes</h2>
             </div>
+            <button id="open-audit" class="button button-quiet hidden" type="button">Auditoria de envios</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -194,6 +195,76 @@
           </div>
           <div id="campaign-details" class="campaign-details"></div>
         </div>
+      </section>
+      <section id="dispatch-audit" class="section form-card audit-card hidden" aria-labelledby="audit-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AUDITORIA</p>
+            <h2 id="audit-title">Status dos envios</h2>
+          </div>
+          <div class="audit-actions">
+            <button id="refresh-audit" class="button button-quiet" type="button">Atualizar</button>
+            <button id="close-audit" class="button button-quiet" type="button">Fechar</button>
+          </div>
+        </div>
+        <p class="audit-note">“Aceito pelo relay” não confirma entrega na caixa. Os status mostram a situação atual; não são um histórico de cada tentativa. A fila informa mensagens aguardando em campaign.dead.</p>
+        <div id="audit-summary" class="audit-summary-grid" aria-live="polite"></div>
+        <section class="audit-list-section">
+          <div class="audit-list-heading">
+            <h3>Destinatários</h3>
+            <label class="audit-filter" for="audit-status-filter">
+              Status
+              <select id="audit-status-filter">
+                <option value="all">Todos</option>
+                <option value="queued">Na fila</option>
+                <option value="processing">Enviando</option>
+                <option value="accepted">Aceitos pelo relay</option>
+                <option value="rejected">Rejeitados</option>
+              </select>
+            </label>
+          </div>
+          <div class="table-wrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Campanha</th>
+                  <th>Destinatário</th>
+                  <th>Remetente</th>
+                  <th>Lote</th>
+                  <th>Status</th>
+                  <th>Código</th>
+                  <th>Atualizado</th>
+                </tr>
+              </thead>
+              <tbody id="audit-recipients"></tbody>
+            </table>
+          </div>
+          <button id="load-more-recipients" class="button button-quiet audit-load-more hidden" type="button">Carregar mais destinatários</button>
+        </section>
+        <section class="audit-list-section">
+          <div class="audit-list-heading">
+            <h3>Dead-letter</h3>
+            <span id="dead-letter-queue-count" class="field-help"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Registrado</th>
+                  <th>Campanha</th>
+                  <th>Remetente</th>
+                  <th>Código</th>
+                  <th>Estado na fila</th>
+                  <th>Message ID</th>
+                </tr>
+              </thead>
+              <tbody id="audit-dead-letters"></tbody>
+            </table>
+          </div>
+          <button id="load-more-dead-letters" class="button button-quiet audit-load-more hidden" type="button">Carregar mais eventos</button>
+        </section>
+        <p id="audit-message" class="form-message" role="status"></p>
+        <p id="audit-error" class="error-text" role="alert"></p>
       </section>
       <p id="dashboard-error" class="error-text" role="alert"></p>
     </section>

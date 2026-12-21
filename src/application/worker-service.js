@@ -336,7 +336,7 @@ export function createCampaignBatchProcessor({
     } catch (error) {
       logger.error(JSON.stringify({
         level: 'error',
-        event: 'campaign_dead_letter_publish_failed',
+        event: 'campaign_dead_letter_forward_failed',
         code: error.code || 'RABBITMQ_ERROR'
       }));
       message.nack();

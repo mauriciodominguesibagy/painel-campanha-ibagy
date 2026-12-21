@@ -85,6 +85,18 @@ export async function initializeDatabase(pool) {
       UNIQUE (campaign_id, email)
     );
 
+    CREATE TABLE IF NOT EXISTS dead_letter_events (
+      id BIGSERIAL PRIMARY KEY,
+      event_key TEXT NOT NULL UNIQUE,
+      message_id TEXT,
+      batch_id UUID,
+      failure_code TEXT NOT NULL,
+      queue_status TEXT NOT NULL DEFAULT 'pending_publish'
+        CHECK (queue_status IN ('pending_publish', 'published')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      published_at TIMESTAMPTZ
+    );
+
     CREATE TABLE IF NOT EXISTS campaign_outbox (
       id BIGSERIAL PRIMARY KEY,
       batch_id UUID NOT NULL UNIQUE REFERENCES campaign_batches(id) ON DELETE CASCADE,
@@ -137,6 +149,8 @@ export async function initializeDatabase(pool) {
       ON campaign_recipients (campaign_id, id);
     CREATE INDEX IF NOT EXISTS campaign_recipients_campaign_status_idx
       ON campaign_recipients (campaign_id, status);
+    CREATE INDEX IF NOT EXISTS campaign_recipients_status_id_idx
+      ON campaign_recipients (status, id);
     CREATE INDEX IF NOT EXISTS campaign_outbox_pending_idx
       ON campaign_outbox (locked_until, created_at)
       WHERE published_at IS NULL;

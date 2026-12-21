@@ -306,6 +306,12 @@ do suporte Google.
 [ ] Conferir estado de API, worker, PostgreSQL e RabbitMQ.
 [ ] Conferir logs de API/worker, campanhas em fila, campanhas falhas e
     campaign.dead.
+[ ] Consultar GET /api/audit/dispatches com ID token Google autorizado para
+    conferir contagens, destinatários paginados e eventos dead-letter arquivados.
+    "accepted" significa aceito pelo relay, não entrega na caixa.
+[ ] Comparar deadLetterQueue.messagesReady com os eventos arquivados: detalhes
+    são guardados para novos encaminhamentos após implantar esta versão; mensagens
+    antigas já na fila não são importadas automaticamente.
 [ ] Revisar recusas SMTP e bounces comunicados pelo Google ou por destinatários.
 [ ] Processar descadastros e reclamações no processo de supressão da empresa.
 [ ] Verificar uso de disco, falhas de backup, capacidade e disponibilidade.

@@ -10,6 +10,12 @@ export function createCampaignService({ campaignRepository, quotaRepository }) {
       campaignRepository.getCampaignBatchDetails(...args),
     getCampaignRecipients: (...args) =>
       campaignRepository.getCampaignRecipients(...args),
+    getDispatchStatusSummary: (...args) =>
+      campaignRepository.getDispatchStatusSummary(...args),
+    getDispatchRecipients: (...args) =>
+      campaignRepository.getDispatchRecipients(...args),
+    getDeadLetterEvents: (...args) =>
+      campaignRepository.getDeadLetterEvents(...args),
     getCampaignAttachments: (...args) =>
       campaignRepository.getCampaignAttachments(...args),
     getCampaignAttachmentDetails: (...args) =>

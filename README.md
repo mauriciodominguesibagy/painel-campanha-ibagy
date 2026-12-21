@@ -20,6 +20,8 @@ O contrato OpenAPI 3.1 está em [openapi.yaml](./openapi.yaml). Ele descreve as 
 
 Para um exemplo de envio por linha de comando com urgência, banner, anexos e imagens inline, consulte [scripts/create-campaign.js](./scripts/create-campaign.js). Edite os valores do objeto `campaign` e execute `node scripts/create-campaign.js` na pasta do projeto. A assinatura Gmail é configurada no servidor e aplicada pelo worker conforme o remetente.
 
+Para auditar os envios, operadores autenticados pelo Google podem consultar `GET /api/audit/dispatches`. A rota retorna contagens globais por estado, destinatários paginados, eventos dead-letter arquivados e a quantidade de mensagens que ainda aguardam em `campaign.dead`. `accepted` significa aceito pelo relay SMTP, não confirmação de entrega. Os estados dos destinatários são o estado atual e podem mudar durante novas tentativas; não são um histórico imutável de cada tentativa. Os metadados dead-letter passam a ser arquivados após atualizar API e worker com esta versão; mensagens que já estavam na fila não são importadas automaticamente, e o corpo bruto delas não é exposto pela rota.
+
 Para uma explicação detalhada da arquitetura, dos arquivos e do fluxo de envio, além das configurações de DNS, Google Workspace e OAuth, consulte o [Guia completo do projeto](docs/GUIA_COMPLETO.md).
 
 ## O que você precisa
@@ -142,6 +144,24 @@ O app usa uma chave para reconhecer o reenvio da mesma solicitação, por exempl
 5. **O worker envia pelo Google.** Conecta ao SMTP relay usando TLS e envia os endereços em BCC.
 6. **O resultado é salvo.** O app atualiza o estado de cada destinatário e da campanha no PostgreSQL.
 7. **O painel mostra o andamento.** Atualiza as campanhas e as cotas automaticamente. Para ver a lista de destinatários de uma campanha, abra a campanha; a lista é carregada em páginas de até 100 endereços.
+
+### Consultar auditoria
+
+No painel, entre com uma conta Google autorizada e clique em **Auditoria de envios**, ao lado do histórico de campanhas. A tela mostra contagens globais, filtra e pagina destinatários, lista eventos dead-letter arquivados e informa quantas mensagens aguardam na fila.
+
+Também é possível consultar a rota diretamente pela API:
+
+Use um ID token Google de um operador autorizado; `API_AUTOMATION_TOKEN` autoriza apenas a criação de campanhas. Exemplo PowerShell:
+
+```powershell
+$headers = @{ Authorization = "Bearer $googleIdToken" }
+Invoke-RestMethod -Uri "http://localhost:9751/api/audit/dispatches?status=all&limit=100" `
+  -Headers $headers
+```
+
+O retorno inclui `summary` com contagens de `queued`, `processing`, `accepted` e `rejected`; `recipients` e `deadLetters` são páginas independentes, cada uma com seu próprio cursor (`recipientCursor` e `deadLetterCursor`). Repita a chamada passando `nextCursor` no parâmetro correspondente enquanto `hasMore` for `true`. `deadLetterQueue.messagesReady` é a contagem atual, sem consumir mensagens do RabbitMQ; os eventos detalhados registrados pela aplicação não guardam o corpo bruto do trabalho.
+
+Para habilitar a rota e o arquivo de metadados dead-letter, atualize API e worker: `docker compose up -d --build api worker`. O esquema do PostgreSQL é atualizado na inicialização; não remova os volumes.
 
 ## Como entender os estados
 
