@@ -1,0 +1,353 @@
+CHECKLIST PARA PREPARAR E OPERAR O PAINEL DE CAMPANHAS
+======================================================
+
+Objetivo
+--------
+Este arquivo reúne as principais providências para preparar o projeto, reduzir
+falhas e operar campanhas de forma responsável. Não existe configuração capaz de
+garantir que um sistema nunca apresentará problemas: provedores podem mudar
+limites, serviços podem ficar indisponíveis e mensagens podem ser recusadas.
+Use este checklist para reduzir riscos, testar recuperação e saber como reagir.
+
+O documento descreve o projeto no estado atual. Em particular, o painel registra
+aceitação ou rejeição SMTP, mas não confirma entrega na caixa de entrada e não
+recebe automaticamente notificações de bounce posteriores.
+
+
+1. ANTES DE COMEÇAR
+-------------------
+[ ] Definir um responsável técnico e um administrador do Google Workspace.
+[ ] Definir quem pode criar campanhas, aprovar conteúdo e autorizar remetentes.
+[ ] Decidir quais tipos de mensagens serão enviados (transacionais, atendimento,
+    divulgação etc.) e quais destinatários podem recebê-las.
+[ ] Confirmar com a área jurídica/privacidade da empresa as regras aplicáveis,
+    base legal, prova de consentimento, retenção e descadastro. Esta lista não é
+    aconselhamento jurídico.
+[ ] Não tratar a caixa de confirmação de consentimento do painel como prova
+    individual de consentimento: no estado atual, o projeto não arquiva essa
+    prova, não oferece descadastro e não mantém lista de supressão.
+[ ] Para mensagens promocionais recorrentes ou em grande escala, decidir se o
+    SMTP relay do Workspace é realmente o canal adequado. Avaliar uma plataforma
+    de e-mail marketing com gerenciamento de bounce e descadastro.
+[ ] Definir o volume diário esperado, número de destinatários, horários e plano
+    de aumento gradual. Não usar os limites locais do aplicativo como autorização
+    ou garantia de capacidade do Google.
+[ ] Definir quanto tempo campanhas, destinatários e anexos serão mantidos e quem
+    poderá consultar esses dados.
+
+
+2. DOMÍNIO E DNS
+----------------
+[ ] Identificar onde a zona DNS autoritativa está hospedada. O domínio pode estar
+    registrado no Registro.br, mas os nameservers podem apontar para outro
+    provedor; editar o painel errado não altera o DNS ativo.
+[ ] Exportar ou registrar a zona DNS existente antes de fazer alterações.
+[ ] Não apagar ou substituir registros existentes sem entender o impacto. MX,
+    SPF ou outros registros podem ser usados por serviços atuais da empresa.
+[ ] Confirmar que o domínio está verificado no Google Workspace, usando o valor
+    TXT exclusivo fornecido pelo Admin Console.
+[ ] Conferir se os registros MX atuais correspondem ao provedor que realmente
+    recebe os e-mails da empresa. Alterar MX pode interromper recebimento.
+[ ] Configurar SPF incluindo todos os emissores legítimos do domínio. Deve haver
+    um único registro SPF por nome; se já existir, combinar os emissores no
+    registro existente em vez de criar outro SPF.
+[ ] Ativar DKIM no Google Admin Console e publicar exatamente o TXT e seletor
+    fornecidos para o domínio. Confirmar no Admin Console que a assinatura está
+    ativa.
+[ ] Configurar DMARC em _dmarc. Começar com monitoramento (p=none) e endereço de
+    relatórios válido; revisar relatórios e emissores antes de endurecer política.
+[ ] Validar SPF, DKIM e DMARC enviando mensagens de teste para caixas controladas
+    e inspecionando os cabeçalhos recebidos. Não presumir que um TXT publicado já
+    foi propagado.
+[ ] Se a aplicação for acessada por domínio próprio, configurar DNS de entrada,
+    HTTPS/certificado e proxy reverso no serviço de hospedagem. Docker Compose
+    sozinho não cria domínio, HTTPS nem servidor público.
+[ ] Consultar as instruções oficiais atuais do Google e do provedor DNS. Não
+    copiar valores TXT/MX/DKIM de exemplos da internet ou de outro domínio.
+
+Referências:
+  Google MX:    https://support.google.com/a/answer/174125?hl=pt-BR
+  Google SPF:   https://support.google.com/a/answer/106850?hl=pt-BR
+  Google DKIM:  https://support.google.com/a/answer/180504?hl=pt-BR
+  Google DMARC: https://support.google.com/a/answer/2466580?hl=pt-BR
+  Registro.br:  https://registro.br/ajuda/
+
+
+3. GOOGLE WORKSPACE E SMTP RELAY
+--------------------------------
+[ ] Confirmar quais contas/aliases são remetentes reais e quais caixas estão
+    habilitadas para enviar pelo Workspace.
+[ ] No Admin Console, configurar o SMTP relay para aceitar somente os IPs
+    públicos de saída aprovados.
+[ ] Exigir TLS e restringir remetentes ao domínio/endereços realmente utilizados.
+[ ] Não permitir relay aberto nem conexões de qualquer IP da Internet.
+[ ] Usar o endpoint configurado pelo projeto: smtp-relay.gmail.com, porta 587,
+    com STARTTLS.
+[ ] Hospedar o worker em serviço com IP público de saída estável e autorizar esse
+    IP no relay. O IP de saída do SMTP é o que o Google vê; não é necessariamente
+    igual ao IP/hostname em que o painel é acessado.
+[ ] Não presumir que o envio real funcionará de uma rede doméstica. IP dinâmico,
+    NAT, firewall ou bloqueio de saída SMTP podem impedir a conexão.
+[ ] Verificar no firewall do host e da rede se a saída TCP na porta 587 é
+    permitida.
+[ ] Conferir os limites atuais do SMTP relay, limites das contas, políticas
+    antispam e restrições da assinatura Workspace. Limites podem mudar e variam
+    por serviço, conta e organização.
+[ ] Fazer testes de baixo volume com destinatários que controlam as caixas e
+    pedir ao administrador que revise alertas e logs do Workspace.
+[ ] Não tentar contornar bloqueios alternando contas, domínios ou IPs. Corrigir a
+    causa, interromper os envios e acionar o administrador/Google quando houver
+    limitação ou suspensão.
+
+Referências:
+  SMTP relay: https://support.google.com/a/answer/2956491?hl=pt-BR
+  Limites:     https://support.google.com/a/answer/166852?hl=pt-BR
+  Abuso:       https://support.google.com/a/answer/178266?hl=pt-BR
+
+
+4. LOGIN GOOGLE / OAUTH
+-----------------------
+[ ] Criar ou selecionar um projeto Google Cloud sob controle da organização.
+[ ] Configurar a tela Google Auth Platform/OAuth consent screen com informações
+    corretas de aplicação, suporte e contato.
+[ ] Usar público Internal quando disponível e apropriado a uma organização
+    Workspace. Se External for usado, entender que isso não substitui os controles
+    internos do aplicativo.
+[ ] Criar credencial OAuth Client ID do tipo Web.
+[ ] Cadastrar a origem JavaScript exata para teste, por exemplo
+    http://localhost:3000, e a origem HTTPS exata de produção.
+[ ] Não incluir caminho de rota na origem. Esquema, domínio e porta devem
+    corresponder exatamente.
+[ ] Preencher GOOGLE_OAUTH_CLIENT_ID com o Client ID da credencial correta.
+[ ] Preencher GOOGLE_WORKSPACE_DOMAIN com o domínio Workspace, sem @.
+[ ] Preencher DASHBOARD_ALLOWED_USERS somente com os operadores autorizados.
+[ ] Preencher AUTHORIZED_SENDERS somente com remetentes aprovados no Workspace.
+    A allowlist do app não configura permissões no Google.
+[ ] Confirmar que o Client ID, domínio e contas aprovadas foram testados em uma
+    sessão real.
+[ ] Não adicionar escopos de Gmail ao login comum. O envio normal usa SMTP relay.
+[ ] Usar HTTPS em produção. O token de identidade fica acessível ao JavaScript
+    da página em sessionStorage durante a sessão da aba; manter a página livre de
+    scripts desconhecidos e vulnerabilidades XSS.
+[ ] Remover imediatamente da allowlist operadores que não devem mais acessar.
+
+Integração opcional com assinatura Gmail:
+[ ] Deixar desabilitada se não for necessária.
+[ ] Se habilitar, revisar a necessidade de Gmail API, service account, delegação
+    de domínio e escopo gmail.settings.basic com o administrador.
+[ ] Guardar GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY somente em cofre de segredos.
+[ ] Restringir a delegação ao mínimo possível e testar alias/caixa mapeada.
+[ ] Nunca colocar chave privada no Git, neste TXT, em tickets ou capturas.
+
+
+5. CONFIGURAÇÃO DO PROJETO
+--------------------------
+[ ] Instalar Docker Desktop/Engine com Docker Compose.
+[ ] Instalar Node.js 20 ou superior para executar testes localmente.
+[ ] Criar .env na raiz copiando .env.example. No PowerShell:
+      Copy-Item .env.example .env
+[ ] Trocar POSTGRES_PASSWORD e RABBITMQ_PASSWORD por senhas longas e aleatórias.
+[ ] Garantir que DATABASE_URL contenha as mesmas credenciais do PostgreSQL e que
+    AMQP_URL corresponda ao usuário/senha do RabbitMQ.
+[ ] Dentro do Compose, usar os nomes de serviço postgres e rabbitmq como hosts,
+    não localhost. Dentro de um container, localhost aponta para o próprio
+    container.
+[ ] Configurar corretamente GOOGLE_OAUTH_CLIENT_ID, GOOGLE_WORKSPACE_DOMAIN,
+    DASHBOARD_ALLOWED_USERS e AUTHORIZED_SENDERS.
+[ ] Conferir limites e defaults em .env.example e src/infrastructure/config.js.
+    O carregador valida tipos, URLs, e-mails, valores máximos e coerência.
+[ ] Manter .env fora do Git e de backups sem criptografia. Não compartilhar seu
+    conteúdo. O projeto ignora .env no Git e no contexto do Docker.
+[ ] Não guardar credenciais reais em documentação, imagens ou mensagens de erro.
+[ ] Inicializar localmente:
+      docker compose up --build -d
+[ ] Conferir estado dos serviços:
+      docker compose ps
+[ ] Abrir http://localhost:3000 e entrar com usuário autorizado.
+[ ] Conferir logs:
+      docker compose logs -f api
+      docker compose logs -f worker
+[ ] Rodar testes:
+      npm ci
+      npm test
+[ ] Depois de alterar código/configuração de imagem, reconstruir os serviços
+    afetados e fazer atualização forçada do navegador (Ctrl+F5).
+[ ] Usar docker compose down para parar sem remover volumes.
+[ ] NÃO usar docker compose down -v se precisar manter os dados: essa opção
+    remove volumes persistentes.
+
+Principais limites padrão do exemplo (confirmar no arquivo atual):
+  Campanha: até 50.000 destinatários; schema aceita configuração até 100.000.
+  Lote: até 100 destinatários.
+  Anexos + imagens inline: até 5 arquivos e 15 MB no total.
+  Cota local por remetente: 8.000 destinatários por 24 h.
+  Cota local global: 250.000 por 10 min e 4.000.000 por 24 h.
+  Intervalo por remetente: 5 segundos.
+  Concorrência do worker: 20.
+  Tentativas: até 5, com atraso base configurado.
+
+Esses são limites locais do projeto, não limites prometidos pelo Google.
+
+
+6. PRODUÇÃO: INFRAESTRUTURA E SEGURANÇA
+----------------------------------------
+[ ] Usar hospedagem administrada e mantida pela empresa, com IP de saída fixo,
+    HTTPS e monitoramento.
+[ ] Encaminhar tráfego externo somente pelo proxy reverso HTTPS para a API.
+[ ] Não publicar PostgreSQL ou RabbitMQ diretamente na Internet.
+[ ] Desabilitar acesso público ao painel; restringir por identidade, firewall,
+    VPN ou controles corporativos apropriados.
+[ ] Proteger o host com atualizações regulares, firewall, acesso administrativo
+    mínimo e autenticação forte.
+[ ] Guardar segredos em cofre de segredos da plataforma. Evitar variáveis em
+    logs, repositórios, imagens Docker, arquivos compartilhados ou histórico de
+    terminal.
+[ ] Configurar rotação de segredos e processo para revogar imediatamente uma
+    credencial exposta.
+[ ] Configurar backups criptografados e automatizados do PostgreSQL e dos dados
+    necessários para recuperação.
+[ ] Testar restauração de backup em ambiente separado; backup não testado não é
+    plano de recuperação.
+[ ] Definir capacidade de disco, CPU, memória, conexões de banco e armazenamento
+    de anexos. Monitorar crescimento de volumes.
+[ ] Definir retenção/apagamento de campanhas, destinatários e arquivos conforme
+    política aprovada. O projeto não expira automaticamente campanhas antigas.
+[ ] Revisar permissões de leitura do histórico e dos anexos; contêm endereços de
+    e-mail e conteúdo de campanha.
+[ ] Não registrar tokens, chaves, corpos completos de mensagem ou listas de
+    destinatários em logs.
+[ ] Conferir periodicamente dependências com atualização de segurança e testar
+    alterações antes de publicar.
+[ ] Definir um responsável para acompanhar alertas fora do horário comercial.
+[ ] Preparar procedimento de rollback de versão e de recuperação do banco.
+[ ] Não considerar o Docker Compose básico como alta disponibilidade.
+
+
+7. ENTREGABILIDADE E PREVENÇÃO DE BLOQUEIOS
+-------------------------------------------
+[ ] Enviar somente a pessoas que realmente esperam aquele tipo de mensagem e
+    cuja autorização foi obtida de forma documentável.
+[ ] Manter origem, data, finalidade e evidência da autorização em um processo
+    externo auditável. O painel atual não guarda esse comprovante.
+[ ] Validar endereços antes de campanhas e corrigir/remover endereços inválidos.
+[ ] Remover imediatamente endereços com bounce permanente, descadastro,
+    reclamação ou pedido para não receber. Não reimportá-los sem base válida.
+[ ] Não continuar enviando para uma lista que apresenta aumento de recusas,
+    denúncias ou destinatários desconhecidos.
+[ ] Começar com um grupo pequeno e controlado; aumentar aos poucos e com
+    consistência. Não fazer picos abruptos só porque o limite local permite.
+[ ] Identificar claramente a empresa e o motivo do contato na mensagem.
+[ ] Evitar assunto enganoso, conteúdo inesperado, excesso de links/imagens e
+    mensagens enviadas repetidamente sem necessidade.
+[ ] Testar conteúdo em diferentes caixas e dispositivos, incluindo remetente,
+    assunto, texto simples, HTML, imagens e anexos.
+[ ] Configurar SPF, DKIM e DMARC e confirmar alinhamento de autenticação.
+[ ] Monitorar Google Postmaster Tools quando elegível, as ferramentas Admin do
+    Workspace, bounces/notificações, logs SMTP e fila campaign.dead.
+[ ] Interromper campanhas e investigar ao observar crescimento de erros,
+    alertas do Google, aumento de reclamações ou queda de reputação.
+[ ] Não tentar "aquecer" reputação com tráfego artificial, listas compradas,
+    contas alternadas ou técnicas para esconder origem/volume.
+
+Requisitos de remetente do Gmail podem mudar. A documentação atual do Google
+indica requisitos de autenticação e outros controles para remetentes, com regras
+adicionais para volumes elevados direcionados a contas pessoais Gmail. Para
+mensagens de marketing/inscrição em volume elevado, é exigido cancelamento de
+inscrição com um clique e link visível no corpo; o projeto atual não implementa
+esse mecanismo.
+
+Portanto:
+[ ] Antes de enviar campanhas promocionais de grande volume a contas Gmail,
+    implementar e testar descadastro de um clique, cabeçalhos List-Unsubscribe,
+    endpoint seguro e lista de supressão persistente.
+[ ] Antes de campanhas amplas, implementar recebimento/processamento de bounce
+    ou integrar um provedor que ofereça feedback automático.
+[ ] Até que essas capacidades existam, limitar uso a um escopo aprovado, volumes
+    controlados e operação manual com revisão de falhas.
+[ ] Consultar diretrizes atuais: https://support.google.com/mail/answer/81126?hl=pt-BR
+[ ] Revisar a política Workspace:
+    https://support.google.com/a/answer/178266?hl=pt-BR
+[ ] Ferramentas de reputação:
+    https://postmaster.google.com/
+
+Não há forma legítima de garantir que o Google nunca limitará envios. Se houver
+bloqueio, não tentar contorná-lo; parar os envios, guardar o erro, revisar
+qualidade da lista/autenticação/volume e seguir o processo do administrador ou
+do suporte Google.
+
+
+8. TESTE DE ACEITAÇÃO ANTES DO LANÇAMENTO
+-----------------------------------------
+[ ] Testar login com usuário permitido.
+[ ] Testar login com conta não autorizada e confirmar que o acesso é recusado.
+[ ] Testar saída, expiração e restauração da sessão ao atualizar a aba.
+[ ] Testar campanha de um destinatário interno controlado.
+[ ] Testar lista com duplicados, separadores variados e um endereço inválido.
+[ ] Testar remetente não permitido e confirmar recusa.
+[ ] Testar texto simples, HTML, links, cores, fontes e caracteres acentuados.
+[ ] Testar banner HTTPS e imagem local CID em caixas Gmail e não Gmail.
+[ ] Testar anexos válidos, inválidos, vazios, acima do limite e limite agregado.
+[ ] Testar que destinatários não aparecem uns aos outros (BCC).
+[ ] Testar interrupção/reinício do worker enquanto há lotes na fila.
+[ ] Testar indisponibilidade temporária de banco, RabbitMQ e SMTP em homologação.
+[ ] Testar que falhas transitórias são tentadas novamente sem repetir
+    destinatários que já foram aceitos pelo relay.
+[ ] Testar o tratamento de falha permanente e observar campaign.dead/logs.
+[ ] Testar que a interface mostra "aceito pelo relay" sem prometer entrega.
+[ ] Testar cotas e cooldown com baixo volume, sem tentar forçar os limites reais
+    do Google.
+[ ] Confirmar que os logs ajudam a diagnosticar sem expor conteúdo/credenciais.
+[ ] Executar npm test após alterações no código.
+[ ] Fazer pelo menos uma restauração de backup em ambiente não produtivo.
+
+
+9. ROTINA DIÁRIA E RESPOSTA A INCIDENTES
+-----------------------------------------
+[ ] Conferir estado de API, worker, PostgreSQL e RabbitMQ.
+[ ] Conferir logs de API/worker, campanhas em fila, campanhas falhas e
+    campaign.dead.
+[ ] Revisar recusas SMTP e bounces comunicados pelo Google ou por destinatários.
+[ ] Processar descadastros e reclamações no processo de supressão da empresa.
+[ ] Verificar uso de disco, falhas de backup, capacidade e disponibilidade.
+[ ] Comparar volumes com a agenda de envio e investigar picos inesperados.
+
+Se ocorrer rejeição/bloqueio:
+[ ] Pausar novas campanhas.
+[ ] Não repetir em loop a mensagem que foi recusada.
+[ ] Registrar horário, código SMTP, remetente, campanha e volume; não incluir
+    segredos ou conteúdo desnecessário no relato.
+[ ] Conferir se o problema é TLS/rede, IP de relay, remetente não autorizado,
+    cota, autenticação DNS, destinatário inválido ou política antispam.
+[ ] Rever bounces, denúncias e origem da lista antes de retomar.
+[ ] Solicitar revisão ao administrador Workspace ou suporte Google quando
+    necessário.
+[ ] Retomar com baixo volume somente depois de identificar e corrigir a causa.
+
+Se houver vazamento de credenciais/dados:
+[ ] Revogar/rotacionar a credencial afetada imediatamente.
+[ ] Restringir temporariamente o acesso ao serviço se necessário.
+[ ] Preservar logs relevantes com acesso controlado.
+[ ] Notificar responsáveis internos e seguir o procedimento de incidente da
+    organização.
+
+
+10. CRITÉRIO PARA LIBERAR A PRIMEIRA CAMPANHA REAL
+--------------------------------------------------
+Não liberar a campanha enquanto houver item essencial pendente:
+
+[ ] Domínio verificado e autenticação SPF/DKIM/DMARC conferida.
+[ ] Relay restrito a IP fixo, TLS obrigatório e remetentes aprovados.
+[ ] Login e allowlist de usuários testados.
+[ ] Aplicação publicada com HTTPS e serviços internos não expostos.
+[ ] Segredos fora do repositório, logs e arquivos compartilhados.
+[ ] Backup e restauração testados.
+[ ] Lista de destinatários autorizada, validada e com processo de supressão.
+[ ] Operadores sabem que aceitação SMTP não é confirmação de entrega.
+[ ] Processo de pausa, triagem e resposta a bounce/bloqueio definido.
+[ ] Limites do Google e do plano Workspace revisados no Admin Console.
+[ ] Volume inicial pequeno, destinatários de teste e responsável monitorando.
+[ ] Recursos de descadastro/bounce implementados antes de uso promocional em
+    escala ou de qualquer cenário para o qual sejam obrigatórios.
+
+Este checklist reduz riscos, mas não substitui revisão técnica, jurídica, de
+segurança e de conformidade apropriada à organização.

@@ -1,0 +1,991 @@
+openapi: 3.1.0
+info:
+  title: API do Painel de Campanhas
+  version: 1.0.0
+  description: |
+    API HTTP do painel de campanhas de e-mail.
+
+    As rotas de consulta exigem um ID token do Google no cabeçalho
+    Authorization: Bearer. O token deve representar um usuário verificado do
+    domínio Workspace configurado e incluído em DASHBOARD_ALLOWED_USERS.
+    POST /api/auth/google valida uma credencial obtida pelo Google Identity
+    Services; esse endpoint não emite tokens.
+
+    Para automações, API_AUTOMATION_TOKEN é um Bearer token opcional aceito
+    somente por POST /api/campaigns. Configure-o no ambiente da API; o projeto
+    não oferece endpoint de emissão, validade automática ou tokens individuais.
+servers:
+  - url: http://localhost:9751
+    description: Execução local padrão
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Dashboard
+  - name: Campaigns
+paths:
+  /health/live:
+    get:
+      tags: [Health]
+      operationId: getLiveness
+      summary: Verifica se o processo da API responde
+      security: []
+      responses:
+        '200':
+          description: Processo ativo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+
+  /health/ready:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Verifica se a API está pronta para receber trabalho
+      description: A prontidão depende do PostgreSQL e da conexão/publicador RabbitMQ.
+      security: []
+      responses:
+        '200':
+          description: Serviços disponíveis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ready
+        '503':
+          description: Um ou mais serviços necessários estão indisponíveis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: unavailable
+
+  /api/config:
+    get:
+      tags: [Dashboard]
+      operationId: getPublicConfiguration
+      summary: Obtém configurações públicas necessárias ao painel
+      security: []
+      responses:
+        '200':
+          description: Configuração não secreta do painel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicConfiguration'
+
+  /api/auth/google:
+    post:
+      tags: [Authentication]
+      operationId: verifyGoogleCredential
+      summary: Valida uma credencial Google de operador
+      description: |
+        Recebe a credencial ID token do Google Identity Services. A credencial
+        precisa ter audiência igual a GOOGLE_OAUTH_CLIENT_ID, e pertencer a
+        um usuário verificado do domínio configurado e permitido em
+        DASHBOARD_ALLOWED_USERS. A resposta informa a identidade validada;
+        o token enviado continua sendo usado como Bearer nas rotas protegidas.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential]
+              properties:
+                credential:
+                  type: string
+                  maxLength: 10000
+                  description: ID token emitido pelo Google Identity Services.
+      responses:
+        '200':
+          description: Credencial válida e usuário autorizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/WorkspaceUser'
+        '400':
+          description: Credencial ausente ou em formato inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_google_credential
+        '401':
+          description: Credencial inválida ou usuário não autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_workspace_credential
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '503':
+          description: Armazenamento do limite de chamadas indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: temporarily_unavailable
+
+  /api/me:
+    get:
+      tags: [Authentication]
+      operationId: getCurrentUser
+      summary: Valida o Bearer token e retorna o operador
+      security:
+        - googleIdToken: []
+      responses:
+        '200':
+          description: Identidade do operador autenticado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/WorkspaceUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/senders:
+    get:
+      tags: [Dashboard]
+      operationId: listAuthorizedSenders
+      summary: Lista os remetentes autorizados
+      security:
+        - googleIdToken: []
+      responses:
+        '200':
+          description: Endereços disponíveis como remetente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [senders]
+                properties:
+                  senders:
+                    type: array
+                    items:
+                      type: string
+                      format: email
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/quotas:
+    get:
+      tags: [Dashboard]
+      operationId: getQuotaDashboard
+      summary: Obtém cotas, consumo e estado de envio
+      security:
+        - googleIdToken: []
+      responses:
+        '200':
+          description: Resumo de consumo e agendamento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Dados de cotas indisponíveis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: quota_data_unavailable
+
+  /api/campaigns:
+    get:
+      tags: [Campaigns]
+      operationId: listCampaigns
+      summary: Lista até 100 campanhas recentes
+      description: A lista não possui paginação nesta versão.
+      security:
+        - googleIdToken: []
+      responses:
+        '200':
+          description: Campanhas ordenadas da mais recente para a mais antiga
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [campaigns]
+                properties:
+                  campaigns:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CampaignSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Histórico indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: campaign_data_unavailable
+
+    post:
+      tags: [Campaigns]
+      operationId: createCampaign
+      summary: Cria e enfileira uma campanha
+      description: |
+        Criar uma campanha pode iniciar envios reais. Use apenas listas
+        autorizadas e destinatários de teste controlados ao validar a integração.
+
+        A chave de idempotência deve ser reutilizada somente ao repetir a mesma
+        solicitação após uma falha de rede. Uma chave já usada com conteúdo
+        diferente resulta em 409. Destinatários duplicados são removidos.
+
+        A urgência afeta o agendamento interno por remetente; não altera cotas
+        nem prioridade na caixa de entrada. O padrão é normal.
+      security:
+        - googleIdToken: []
+        - automationBearer: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Chave estável para repetir com segurança a mesma solicitação.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+            pattern: '^[A-Za-z0-9._:-]{8,128}$'
+          example: 3a5dbf72-9e03-4c7a-b808-5b3e20d655fe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignRequest'
+            example:
+              senderEmail: notificacoes@example.com
+              recipients:
+                - teste@example.com
+              subject: Teste de integração
+              text: Mensagem de teste para um destinatário controlado.
+              urgency: normal
+              consentConfirmed: true
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignMultipartRequest'
+            encoding:
+              attachments:
+                contentType: application/octet-stream
+              inlineImages:
+                contentType: image/jpeg, image/png
+      responses:
+        '202':
+          description: Campanha persistida e enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateCampaignResponse'
+        '400':
+          description: Chave ausente/inválida, campanha inválida ou anexo rejeitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidKey:
+                  value:
+                    error: valid_idempotency_key_required
+                invalidCampaign:
+                  value:
+                    error: invalid_campaign
+                    details:
+                      - field: recipients
+                        message: Informe ao menos um destinatário.
+                invalidJson:
+                  value:
+                    error: invalid_json
+                unsupportedAttachment:
+                  value:
+                    error: unsupported_attachment_type
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Remetente não está na lista permitida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: sender_not_authorized
+        '409':
+          description: A chave de idempotência foi reutilizada com outro conteúdo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: idempotency_key_reused
+        '413':
+          description: Corpo ou anexos acima do limite
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                payloadTooLarge:
+                  value:
+                    error: payload_too_large
+                attachmentLimit:
+                  value:
+                    error: attachment_limits_exceeded
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '500':
+          description: Erro inesperado ao processar a solicitação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+        '503':
+          description: Banco de dados, limite de chamadas ou fila indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                campaignUnavailable:
+                  value:
+                    error: campaign_create_failed
+                rateLimitStoreUnavailable:
+                  value:
+                    error: temporarily_unavailable
+
+  /api/campaigns/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CampaignId'
+    get:
+      tags: [Campaigns]
+      operationId: getCampaign
+      summary: Obtém o resumo, lotes e metadados dos anexos
+      security:
+        - googleIdToken: []
+      responses:
+        '200':
+          description: Detalhes da campanha
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Campanha inexistente ou identificador inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: campaign_not_found
+        '503':
+          description: Histórico indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: campaign_data_unavailable
+
+  /api/campaigns/{id}/recipients:
+    parameters:
+      - $ref: '#/components/parameters/CampaignId'
+    get:
+      tags: [Campaigns]
+      operationId: listCampaignRecipients
+      summary: Lista destinatários paginados e seus estados
+      description: Cada página contém até 100 destinatários.
+      security:
+        - googleIdToken: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filtra os destinatários pelo estado atual.
+          schema:
+            type: string
+            enum: [all, queued, processing, accepted, rejected]
+            default: all
+        - name: cursor
+          in: query
+          required: false
+          description: Cursor retornado como nextCursor na página anterior.
+          schema:
+            type: string
+            maxLength: 19
+            pattern: '^[1-9][0-9]{0,18}$'
+      responses:
+        '200':
+          description: Página de destinatários
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignRecipientPage'
+        '400':
+          description: Filtro de estado ou cursor inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                status:
+                  value:
+                    error: invalid_recipient_status
+                cursor:
+                  value:
+                    error: invalid_recipient_cursor
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Campanha inexistente ou identificador inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: campaign_not_found
+        '503':
+          description: Histórico indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: campaign_data_unavailable
+
+components:
+  securitySchemes:
+    googleIdToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        ID token do Google Identity Services, não um OAuth access token.
+        O token precisa ter audiência GOOGLE_OAUTH_CLIENT_ID e pertencer a um
+        usuário verificado do domínio Workspace, presente em
+        DASHBOARD_ALLOWED_USERS. Usado no painel e nas rotas de consulta.
+    automationBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: |
+        Valor configurado em API_AUTOMATION_TOKEN. Autoriza somente
+        POST /api/campaigns e identifica o operador como api-automation.
+        Mantenha-o em um gerenciador de segredos e rotacione-o substituindo o
+        valor no ambiente da API.
+
+  parameters:
+    CampaignId:
+      name: id
+      in: path
+      required: true
+      description: UUID retornado ao criar a campanha.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Unauthorized:
+      description: Bearer ausente, inválido ou operador não autorizado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missing:
+              value:
+                error: authentication_required
+            invalid:
+              value:
+                error: invalid_workspace_credential
+    RateLimitExceeded:
+      description: Limite de chamadas por IP excedido; aguarde o tempo indicado.
+      headers:
+        Retry-After:
+          description: Segundos até poder tentar novamente.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: rate_limit_exceeded
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready, unavailable]
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Código estável do erro.
+        details:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    WorkspaceUser:
+      type: object
+      required: [email, name]
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+
+    PublicConfiguration:
+      type: object
+      required:
+        - googleClientId
+        - workspaceDomain
+        - batchSize
+        - maxRecipients
+        - attachmentMaxFiles
+        - attachmentMaxTotalMb
+        - attachmentExtensions
+        - gmailSignaturesEnabled
+      properties:
+        googleClientId:
+          type: string
+        workspaceDomain:
+          type: string
+        batchSize:
+          type: integer
+          description: Máximo de destinatários por lote.
+        maxRecipients:
+          type: integer
+          description: Máximo configurado de destinatários únicos por campanha.
+        attachmentMaxFiles:
+          type: integer
+        attachmentMaxTotalMb:
+          type: integer
+        attachmentExtensions:
+          type: array
+          items:
+            type: string
+        gmailSignaturesEnabled:
+          type: boolean
+
+    Urgency:
+      type: string
+      enum: [low, normal, urgent]
+      default: normal
+      description: Prioridade interna do agendamento; não é prioridade de caixa de entrada.
+
+    CampaignRequest:
+      type: object
+      additionalProperties: false
+      required: [senderEmail, recipients, subject, consentConfirmed]
+      anyOf:
+        - required: [text]
+          properties:
+            text:
+              type: string
+              minLength: 1
+        - required: [html]
+          properties:
+            html:
+              type: string
+              minLength: 1
+      properties:
+        senderEmail:
+          type: string
+          format: email
+          maxLength: 254
+          description: Deve constar em AUTHORIZED_SENDERS.
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 100000
+          description: O limite real está em maxRecipients, retornado por GET /api/config.
+          items:
+            type: string
+            format: email
+            maxLength: 254
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+        text:
+          type: string
+          maxLength: 100000
+        html:
+          type: string
+          maxLength: 200000
+          description: HTML é sanitizado pela API antes de ser enviado.
+        urgency:
+          $ref: '#/components/schemas/Urgency'
+        consentConfirmed:
+          type: boolean
+          const: true
+          description: Confirma que a lista está autorizada para receber a mensagem.
+
+    CampaignMultipartRequest:
+      type: object
+      additionalProperties: false
+      required: [senderEmail, recipients, subject, consentConfirmed]
+      description: |
+        Campos multipart são enviados como texto, exceto os arquivos. recipients
+        deve ser uma string contendo um array JSON de e-mails. inlineImageCids
+        deve ser uma string contendo um array JSON de Content-IDs, um por imagem
+        inline. consentConfirmed deve ser a string "true".
+
+        attachments e inlineImages compartilham os limites configurados em
+        GET /api/config: no máximo attachmentMaxFiles arquivos e
+        attachmentMaxTotalMb megabytes no total. Extensões aceitas: PDF, DOCX,
+        XLSX, PPTX, CSV, TXT, JPG, JPEG e PNG. Imagens inline aceitam apenas JPG,
+        JPEG e PNG.
+      properties:
+        senderEmail:
+          type: string
+          format: email
+        recipients:
+          type: string
+          description: Array JSON codificado como texto, por exemplo ["a@example.com"].
+          example: '["teste@example.com"]'
+        subject:
+          type: string
+          maxLength: 200
+        text:
+          type: string
+          maxLength: 100000
+        html:
+          type: string
+          maxLength: 200000
+        urgency:
+          type: string
+          enum: [low, normal, urgent]
+          default: normal
+        consentConfirmed:
+          type: string
+          enum: ['true']
+        inlineImageCids:
+          type: string
+          description: Array JSON de Content-IDs das imagens inline.
+          example: '["image-1@campaign.local"]'
+        attachments:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            format: binary
+        inlineImages:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            format: binary
+      anyOf:
+        - required: [text]
+          properties:
+            text:
+              minLength: 1
+        - required: [html]
+          properties:
+            html:
+              minLength: 1
+
+    CreateCampaignResponse:
+      type: object
+      required:
+        - id
+        - batchCount
+        - duplicateRequest
+        - urgency
+        - status
+        - recipients
+        - attachments
+        - inlineImages
+        - duplicatesRemoved
+      properties:
+        id:
+          type: string
+          format: uuid
+        batchCount:
+          type: integer
+        duplicateRequest:
+          type: boolean
+          description: True quando a mesma chave e conteúdo já foram recebidos.
+        urgency:
+          $ref: '#/components/schemas/Urgency'
+        status:
+          type: string
+          const: queued
+        recipients:
+          type: integer
+          description: Número de destinatários únicos após remover duplicatas.
+        attachments:
+          type: integer
+          description: Número de anexos, sem contar imagens inline.
+        inlineImages:
+          type: integer
+        duplicatesRemoved:
+          type: integer
+
+    CampaignSummary:
+      type: object
+      required:
+        - id
+        - sender_email
+        - subject
+        - status
+        - total_recipients
+        - created_by
+        - urgency
+        - created_at
+        - updated_at
+        - accepted_recipients
+        - rejected_recipients
+        - pending_recipients
+        - failed_batches
+      properties:
+        id:
+          type: string
+          format: uuid
+        sender_email:
+          type: string
+          format: email
+        subject:
+          type: string
+        status:
+          type: string
+          enum: [queued, processing, completed, partial, failed]
+        total_recipients:
+          type: integer
+        created_by:
+          type: string
+          description: E-mail do operador ou api-automation.
+        urgency:
+          $ref: '#/components/schemas/Urgency'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        accepted_recipients:
+          type: integer
+        rejected_recipients:
+          type: integer
+        pending_recipients:
+          type: integer
+        failed_batches:
+          type: integer
+
+    CampaignDetails:
+      type: object
+      required: [campaign, batches, attachments]
+      properties:
+        campaign:
+          $ref: '#/components/schemas/CampaignSummary'
+        batches:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampaignBatch'
+        attachments:
+          type: array
+          description: Metadados apenas; o conteúdo binário não é retornado.
+          items:
+            $ref: '#/components/schemas/AttachmentMetadata'
+
+    CampaignBatch:
+      type: object
+      required:
+        - id
+        - batch_number
+        - status
+        - attempts
+        - last_error_code
+        - recipient_count
+        - accepted_recipients
+        - rejected_recipients
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_number:
+          type: integer
+        status:
+          type: string
+          enum: [queued, sending, accepted, partial, failed]
+        attempts:
+          type: integer
+        last_error_code:
+          type: [string, 'null']
+        recipient_count:
+          type: integer
+        accepted_recipients:
+          type: integer
+        rejected_recipients:
+          type: integer
+
+    AttachmentMetadata:
+      type: object
+      required: [file_name, content_type, content_id, size_bytes]
+      properties:
+        file_name:
+          type: string
+        content_type:
+          type: string
+        content_id:
+          type: [string, 'null']
+        size_bytes:
+          type: integer
+
+    CampaignRecipientPage:
+      type: object
+      required: [recipients, hasMore, nextCursor]
+      properties:
+        recipients:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampaignRecipient'
+        hasMore:
+          type: boolean
+        nextCursor:
+          type: [string, 'null']
+
+    CampaignRecipient:
+      type: object
+      required: [cursor, email, failure_code, batch_number, status]
+      properties:
+        cursor:
+          type: string
+          description: Use como cursor na próxima requisição.
+        email:
+          type: string
+          format: email
+        failure_code:
+          type: [string, 'null']
+        batch_number:
+          type: integer
+        status:
+          type: string
+          enum: [queued, processing, accepted, rejected]
+
+    QuotaDashboard:
+      type: object
+      required: [organization, senderBatchDelayMs, senders]
+      properties:
+        organization:
+          type: object
+          required:
+            - recipients10mUsed
+            - recipients10mLimit
+            - recipients24hUsed
+            - recipients24hLimit
+          properties:
+            recipients10mUsed:
+              type: integer
+            recipients10mLimit:
+              type: integer
+            recipients24hUsed:
+              type: integer
+            recipients24hLimit:
+              type: integer
+        senderBatchDelayMs:
+          type: integer
+        senders:
+          type: array
+          items:
+            $ref: '#/components/schemas/SenderQuota'
+
+    SenderQuota:
+      type: object
+      required:
+        - email
+        - recipients24hUsed
+        - recipients24hLimit
+        - recipients24hRemaining
+        - smtpTransactions24h
+        - nextQuotaReleaseAt
+        - campaigns24h
+        - recipients24h
+        - isSending
+        - delayRemainingSeconds
+      properties:
+        email:
+          type: string
+          format: email
+        recipients24hUsed:
+          type: integer
+        recipients24hLimit:
+          type: integer
+        recipients24hRemaining:
+          type: integer
+        smtpTransactions24h:
+          type: integer
+        nextQuotaReleaseAt:
+          type: [string, 'null']
+          format: date-time
+        campaigns24h:
+          type: object
+          required: [total, queued, processing, completed, partial, failed]
+          properties:
+            total:
+              type: integer
+            queued:
+              type: integer
+            processing:
+              type: integer
+            completed:
+              type: integer
+            partial:
+              type: integer
+            failed:
+              type: integer
+        recipients24h:
+          type: object
+          required: [accepted, rejected, pending]
+          properties:
+            accepted:
+              type: integer
+            rejected:
+              type: integer
+            pending:
+              type: integer
+        isSending:
+          type: boolean
+        delayRemainingSeconds:
+          type: integer

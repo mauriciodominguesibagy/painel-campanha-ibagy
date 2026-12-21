@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Campanhas de e-mail</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">GOOGLE WORKSPACE SMTP RELAY</p>
+        <h1>Campanhas de e-mail</h1>
+      </div>
+      <div class="account">
+        <span id="user-name"></span>
+        <button id="sign-out" class="button button-quiet hidden" type="button">Sair</button>
+      </div>
+    </header>
+
+    <section id="login-view" class="login-card">
+      <div class="login-copy">
+        <p class="eyebrow">ACESSO RESTRITO</p>
+        <h2>Entre com sua conta corporativa</h2>
+        <p>Somente contas do domínio Workspace configurado podem acessar o painel.</p>
+      </div>
+      <div id="google-button"></div>
+      <button id="demo-preview" class="button button-quiet" type="button">Ver prévia com dados fictícios</button>
+      <p id="login-error" class="error-text" role="alert"></p>
+    </section>
+
+    <section id="dashboard" class="hidden">
+      <div id="demo-notice" class="notice demo-notice hidden">
+        <strong>Modo demonstração — todos os dados são fictícios.</strong>
+        <span>Esta prévia não consulta campanhas reais nem permite enviar mensagens.</span>
+      </div>
+      <div class="notice">
+        <strong>O status “aceito pelo relay” não confirma entrega na caixa de entrada.</strong>
+        <span>O consumo inclui tentativas reservadas; os limites locais não substituem as cotas do Google, que podem ser menores.</span>
+      </div>
+
+      <section class="section">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">USO DO SMTP RELAY</p>
+            <h2>Limites e consumo</h2>
+          </div>
+          <button id="refresh" class="button button-quiet" type="button">Atualizar</button>
+        </div>
+        <div id="quota-cards" class="quota-grid"></div>
+        <div class="sender-dashboard-heading">
+          <h3>Visão por remetente</h3>
+          <span>Status e consumo das últimas 24 horas</span>
+        </div>
+        <div id="sender-quotas" class="sender-grid"></div>
+      </section>
+
+      <section class="section campaign-layout">
+        <div class="form-card">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">NOVA CAMPANHA</p>
+              <h2>Preparar envio</h2>
+            </div>
+          </div>
+          <form id="campaign-form">
+            <label>
+              Enviar como (remetente autorizado)
+              <select id="sender-email" name="senderEmail" required></select>
+              <span class="field-help">O endereço escolhido será o remetente visível. Só aparecem endereços autorizados pela TI e pelo administrador do Workspace.</span>
+            </label>
+            <label>
+              Assunto
+              <input name="subject" type="text" maxlength="200" required>
+            </label>
+            <label>
+              Urgência
+              <select name="urgency">
+                <option value="low">Baixa</option>
+                <option value="normal" selected>Normal</option>
+                <option value="urgent">Urgente</option>
+              </select>
+              <span class="field-help">Afeta a ordem dos próximos lotes do mesmo remetente. Lotes já em processamento não são interrompidos. Não altera cotas nem prioridade na caixa de entrada.</span>
+            </label>
+            <label>
+              Destinatários
+              <textarea id="recipients" name="recipients" rows="6" placeholder="um@exemplo.com&#10;dois@exemplo.com" required></textarea>
+              <span class="field-help">Cole um endereço por linha, ou separe por vírgula/ ponto e vírgula. Os endereços serão enviados em BCC, em lotes de até 100.</span>
+            </label>
+            <div id="recipient-estimate" class="estimate">0 destinatários únicos · 0 lotes</div>
+            <label for="email-editor">Mensagem</label>
+            <div class="email-editor">
+              <div id="editor-toolbar" class="editor-toolbar" role="toolbar" aria-label="Formatação da mensagem">
+                <button class="editor-button" type="button" data-command="bold" aria-label="Negrito"><strong>B</strong></button>
+                <button class="editor-button" type="button" data-command="italic" aria-label="Itálico"><em>I</em></button>
+                <button class="editor-button" type="button" data-command="underline" aria-label="Sublinhado"><u>U</u></button>
+                <button class="editor-button" type="button" data-command="insertUnorderedList" aria-label="Lista com marcadores">Lista</button>
+                <button class="editor-button" type="button" data-command="formatBlock" data-command-value="h2" aria-label="Título">Título</button>
+                <label class="editor-format-control" for="font-size">
+                  Fonte
+                  <select id="font-size" aria-label="Tamanho da fonte">
+                    <option value="12px">12</option>
+                    <option value="14px">14</option>
+                    <option value="16px" selected>16</option>
+                    <option value="18px">18</option>
+                    <option value="24px">24</option>
+                    <option value="32px">32</option>
+                  </select>
+                </label>
+                <label class="editor-format-control" for="font-family">
+                  Tipo
+                  <select id="font-family" aria-label="Tipo da fonte">
+                    <option value="Arial, sans-serif" selected>Arial</option>
+                    <option value="Georgia, serif">Georgia</option>
+                    <option value="Tahoma, sans-serif">Tahoma</option>
+                    <option value="Trebuchet MS, sans-serif">Trebuchet MS</option>
+                    <option value="Verdana, sans-serif">Verdana</option>
+                  </select>
+                </label>
+                <span class="editor-toolbar-label">Cor:</span>
+                <button class="editor-button editor-color-swatch color-black" type="button" data-editor-action="text-color" data-color="#000000" aria-label="Texto preto" title="Preto" aria-pressed="false">A</button>
+                <button class="editor-button editor-color-swatch color-red" type="button" data-editor-action="text-color" data-color="#d93025" aria-label="Texto vermelho" title="Vermelho" aria-pressed="false">A</button>
+                <button class="editor-button editor-color-swatch color-blue" type="button" data-editor-action="text-color" data-color="#1a73e8" aria-label="Texto azul" title="Azul" aria-pressed="false">A</button>
+                <button class="editor-button editor-color-swatch color-green" type="button" data-editor-action="text-color" data-color="#188038" aria-label="Texto verde" title="Verde" aria-pressed="false">A</button>
+                <button class="editor-button editor-color-swatch color-orange" type="button" data-editor-action="text-color" data-color="#f29900" aria-label="Texto laranja" title="Laranja" aria-pressed="false">A</button>
+                <button class="editor-button" type="button" data-editor-action="link">Inserir link</button>
+                <button class="editor-button" type="button" data-editor-action="banner">Inserir banner</button>
+                <button class="editor-button" type="button" data-editor-action="local-image">Inserir imagem</button>
+                <label class="image-size-control" for="image-size">
+                  Tamanho
+                  <select id="image-size" aria-label="Tamanho da imagem">
+                    <option value="150">Pequena</option>
+                    <option value="300">Média</option>
+                    <option value="450">Grande</option>
+                    <option value="600" selected>Largura total</option>
+                  </select>
+                </label>
+              </div>
+              <div
+                id="email-editor"
+                class="email-editor-content"
+                contenteditable="true"
+                role="textbox"
+                aria-label="Conteúdo do e-mail"
+                aria-multiline="true"
+                data-placeholder="Escreva sua mensagem..."
+              ></div>
+              <input type="hidden" name="text">
+              <input type="hidden" name="html">
+            </div>
+            <span class="field-help">Escolha tamanho e tipo de fonte, ou clique numa cor para aplicar ao próximo texto; selecione um trecho para formatar o que já escreveu. Selecione o tamanho antes de inserir ou clique em uma imagem existente e escolha outro tamanho. “Inserir banner” usa uma URL HTTPS direta para a imagem; “Inserir imagem” escolhe um arquivo do computador.</span>
+            <p id="signature-status" class="signature-status" role="status"></p>
+            <label>
+              Anexos opcionais
+              <input id="attachments" name="attachments" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.csv,.txt,.jpg,.jpeg,.png">
+              <span id="attachment-help" class="field-help">Tipos permitidos: PDF, DOCX, XLSX, PPTX, CSV, TXT, JPG e PNG.</span>
+              <span id="attachment-estimate" class="attachment-summary" aria-live="polite">Nenhum anexo selecionado.</span>
+            </label>
+            <input id="inline-image-picker" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+            <label class="consent">
+              <input name="consentConfirmed" type="checkbox" required>
+              <span>Confirmo que esta lista tem autorização para receber a mensagem e que a campanha inclui os meios de descadastro exigidos para este público.</span>
+            </label>
+            <button id="submit-campaign" class="button button-primary" type="submit">Enfileirar campanha</button>
+            <p id="campaign-message" class="form-message" role="status"></p>
+          </form>
+        </div>
+
+        <div class="campaigns-card">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">HISTÓRICO</p>
+              <h2>Campanhas recentes</h2>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Campanha</th>
+                  <th>Remetente</th>
+                  <th>Urgência</th>
+                  <th>Status</th>
+                  <th>Aceitos</th>
+                  <th>Falhas</th>
+                </tr>
+              </thead>
+              <tbody id="campaign-list"></tbody>
+            </table>
+          </div>
+          <div id="campaign-details" class="campaign-details"></div>
+        </div>
+      </section>
+      <p id="dashboard-error" class="error-text" role="alert"></p>
+    </section>
+    <footer>Envio pelo Google SMTP relay · RabbitMQ · Controle de cotas compartilhado</footer>
+  </main>
+</body>
+</html>
