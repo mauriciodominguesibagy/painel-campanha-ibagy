@@ -54,7 +54,10 @@ test('serves the dashboard configuration and checks service readiness', async (t
   const recipients = await fetch(`${baseUrl}/api/campaigns/00000000-0000-0000-0000-000000000000/recipients`);
   assert.equal(recipients.status, 401);
   const dashboard = await fetch(baseUrl);
-  assert.match(await dashboard.text(), /Campanhas de e-mail/);
+  const dashboardHtml = await dashboard.text();
+  assert.match(dashboardHtml, /Campanhas de e-mail/);
+  assert.match(dashboardHtml, /id="open-audit"/);
+  assert.match(dashboardHtml, /id="dispatch-audit"/);
   assert.match(dashboard.headers.get('content-security-policy'), /img-src[^;]*blob:/);
   assert.match(dashboard.headers.get('content-security-policy'), /img-src[^;]*https:/);
 });
@@ -196,5 +199,83 @@ test('automation token can create campaigns but cannot access campaign reads', a
     headers: { Authorization: `Bearer ${token}` }
   });
   assert.equal(readResponse.status, 401);
+});
+
+test('returns global delivery status and dead-letter audit pages to Workspace operators', async (t) => {
+  const config = {
+    authorizedSenders: ['sender@example.com'],
+    campaignMaxRecipients: 100,
+    batchSize: 100,
+    attachmentMaxFiles: 5,
+    attachmentMaxTotalBytes: 15 * 1024 * 1024
+  };
+  const server = createServer(createEmailApp({
+    config,
+    campaignService: {
+      async getDispatchStatusSummary() {
+        return { queued: 1, processing: 2, accepted: 30, rejected: 3 };
+      },
+      async getDispatchRecipients(options) {
+        assert.deepEqual(options, { status: 'rejected', cursor: '10', limit: 1 });
+        return {
+          recipients: [{ cursor: '11', email: 'rejected@example.com', status: 'rejected' }],
+          hasMore: true,
+          nextCursor: '11'
+        };
+      },
+      async getDeadLetterEvents(options) {
+        assert.deepEqual(options, { cursor: '20', limit: 1 });
+        return {
+          events: [{ cursor: '21', failure_code: 'INVALID_JOB' }],
+          hasMore: false,
+          nextCursor: null
+        };
+      }
+    },
+    googleAuth: {
+      requireWorkspaceUser: (req, res, next) => {
+        if (req.get('authorization') !== 'Bearer google-id-token') {
+          return res.status(401).json({ error: 'authentication_required' });
+        }
+        req.user = { email: 'operator@example.com' };
+        next();
+      }
+    },
+    rateLimitMiddleware: (req, res, next) => next(),
+    checkReadiness: async () => true,
+    getDeadLetterQueueStats: async () => ({ messagesReady: 2, consumers: 0 })
+  }));
+  await new Promise((resolve) => server.listen(0, resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/audit/dispatches` +
+    '?status=rejected&recipientCursor=10&deadLetterCursor=20&limit=1';
+
+  const unauthorized = await fetch(url);
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(url, {
+    headers: { Authorization: 'Bearer google-id-token' }
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    summary: { queued: 1, processing: 2, accepted: 30, rejected: 3 },
+    recipients: {
+      recipients: [{ cursor: '11', email: 'rejected@example.com', status: 'rejected' }],
+      hasMore: true,
+      nextCursor: '11'
+    },
+    deadLetters: {
+      events: [{ cursor: '21', failure_code: 'INVALID_JOB' }],
+      hasMore: false,
+      nextCursor: null
+    },
+    deadLetterQueue: { messagesReady: 2, consumers: 0 }
+  });
+
+  const invalidFilter = await fetch(
+    `http://127.0.0.1:${server.address().port}/api/audit/dispatches?status=unknown`,
+    { headers: { Authorization: 'Bearer google-id-token' } }
+  );
+  assert.equal(invalidFilter.status, 400);
 });
 // Testa endpoints essenciais do painel e a autorização baseada no Google Workspace.

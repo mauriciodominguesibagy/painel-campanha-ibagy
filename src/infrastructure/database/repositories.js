@@ -23,6 +23,12 @@ export function createPostgresRepositories(pool) {
         campaignOperations.getCampaignBatchDetails(pool, ...args),
       getCampaignRecipients: (...args) =>
         campaignOperations.getCampaignRecipients(pool, ...args),
+      getDispatchStatusSummary: (...args) =>
+        campaignOperations.getDispatchStatusSummary(pool, ...args),
+      getDispatchRecipients: (...args) =>
+        campaignOperations.getDispatchRecipients(pool, ...args),
+      getDeadLetterEvents: (...args) =>
+        campaignOperations.getDeadLetterEvents(pool, ...args),
       getCampaignAttachments: (...args) =>
         campaignOperations.getCampaignAttachments(pool, ...args),
       getCampaignAttachmentDetails: (...args) =>

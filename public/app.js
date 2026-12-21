@@ -10,6 +10,12 @@ let inlineImageFiles = [];
 let savedEditorRange = null;
 let selectedEditorImage = null;
 let activeEditorTextColor = null;
+let auditRecipientCursor = null;
+let auditDeadLetterCursor = null;
+let auditRecipients = [];
+let auditDeadLetters = [];
+let auditLoading = false;
+let auditRequestId = 0;
 const SESSION_CREDENTIAL_KEY = 'campaign-dashboard.google-credential';
 const EDITOR_TEXT_COLOR_RGB = new Map([
   ['#000000', 'rgb(0, 0, 0)'],
@@ -37,9 +43,12 @@ const API_ERROR_MESSAGES = {
   invalid_google_credential: 'A credencial do Google enviada é inválida.',
   quota_data_unavailable: 'Não foi possível carregar os dados de cotas. Tente novamente.',
   campaign_data_unavailable: 'Não foi possível carregar os dados da campanha. Tente novamente.',
+  dispatch_audit_unavailable: 'Não foi possível carregar a auditoria. Tente novamente.',
   campaign_not_found: 'A campanha solicitada não foi encontrada.',
   invalid_recipient_status: 'O filtro de status dos destinatários é inválido.',
   invalid_recipient_cursor: 'Não foi possível continuar a lista de destinatários. Atualize a lista e tente novamente.',
+  invalid_audit_cursor: 'Não foi possível continuar a auditoria. Atualize os dados e tente novamente.',
+  invalid_page_limit: 'O tamanho da página solicitado é inválido.',
   valid_idempotency_key_required: 'Não foi possível identificar a solicitação com segurança. Atualize a página e tente novamente.',
   sender_not_authorized: 'O remetente selecionado não está autorizado.',
   too_many_unique_recipients: 'A campanha excede o limite de destinatários únicos.',
@@ -111,6 +120,8 @@ async function activateAuthenticatedSession(user, credential) {
   byId('dashboard').classList.remove('hidden');
   byId('demo-notice').classList.add('hidden');
   byId('refresh').classList.remove('hidden');
+  byId('open-audit').classList.remove('hidden');
+  byId('dispatch-audit').classList.add('hidden');
   byId('sign-out').classList.remove('hidden');
   byId('sign-out').textContent = 'Sair';
   setCampaignFormDisabled(false);
@@ -162,6 +173,9 @@ function showDemoPreview() {
   byId('dashboard').classList.remove('hidden');
   byId('demo-notice').classList.remove('hidden');
   byId('refresh').classList.add('hidden');
+  byId('open-audit').classList.add('hidden');
+  byId('dispatch-audit').classList.add('hidden');
+  clearDispatchAudit();
   byId('sign-out').classList.remove('hidden');
   byId('sign-out').textContent = 'Sair da demonstração';
   byId('dashboard-error').textContent = '';
@@ -775,6 +789,171 @@ async function refreshDashboard() {
   }
 }
 
+/** Abre a auditoria e consulta o resumo, destinatários e eventos dead-letter. */
+async function loadDispatchAudit(append = null) {
+  if (!googleCredential || demoMode || auditLoading) {
+    return;
+  }
+  if (append === 'recipients' && !auditRecipientCursor) {
+    return;
+  }
+  if (append === 'deadLetters' && !auditDeadLetterCursor) {
+    return;
+  }
+
+  auditLoading = true;
+  const requestId = ++auditRequestId;
+  byId('refresh-audit').disabled = true;
+  byId('load-more-recipients').disabled = true;
+  byId('load-more-dead-letters').disabled = true;
+  byId('audit-message').textContent = append ? 'Carregando mais resultados…' : 'Carregando auditoria…';
+  byId('audit-error').textContent = '';
+
+  const params = new URLSearchParams({
+    status: byId('audit-status-filter').value,
+    limit: '100'
+  });
+  if (append === 'recipients') {
+    params.set('recipientCursor', auditRecipientCursor);
+  } else if (append === 'deadLetters') {
+    params.set('deadLetterCursor', auditDeadLetterCursor);
+  }
+
+  try {
+    const result = await api(`/api/audit/dispatches?${params}`);
+    if (requestId !== auditRequestId || !googleCredential) {
+      return;
+    }
+    renderAuditSummary(result.summary, result.deadLetterQueue);
+
+    if (append === null || append === 'recipients') {
+      auditRecipients = append === null
+        ? result.recipients.recipients
+        : [...auditRecipients, ...result.recipients.recipients];
+      auditRecipientCursor = result.recipients.hasMore ? result.recipients.nextCursor : null;
+      renderAuditRecipients();
+    }
+    if (append === null || append === 'deadLetters') {
+      auditDeadLetters = append === null
+        ? result.deadLetters.events
+        : [...auditDeadLetters, ...result.deadLetters.events];
+      auditDeadLetterCursor = result.deadLetters.hasMore ? result.deadLetters.nextCursor : null;
+      renderAuditDeadLetters();
+    }
+
+    byId('audit-message').textContent = 'Auditoria atualizada.';
+  } catch (error) {
+    if (requestId !== auditRequestId || !googleCredential) {
+      return;
+    }
+    byId('audit-error').textContent = error.message;
+    byId('audit-message').textContent = '';
+  } finally {
+    if (requestId === auditRequestId) {
+      auditLoading = false;
+      byId('refresh-audit').disabled = false;
+      byId('load-more-recipients').disabled = false;
+      byId('load-more-dead-letters').disabled = false;
+    }
+  }
+}
+
+/** Descarta do DOM os dados operacionais quando a sessão termina ou vira demonstração. */
+function clearDispatchAudit() {
+  auditRequestId += 1;
+  auditLoading = false;
+  auditRecipientCursor = null;
+  auditDeadLetterCursor = null;
+  auditRecipients = [];
+  auditDeadLetters = [];
+  byId('refresh-audit').disabled = false;
+  byId('load-more-recipients').disabled = false;
+  byId('load-more-dead-letters').disabled = false;
+  byId('audit-summary').replaceChildren();
+  byId('audit-recipients').replaceChildren();
+  byId('audit-dead-letters').replaceChildren();
+  byId('audit-status-filter').value = 'all';
+  byId('dead-letter-queue-count').textContent = '';
+  byId('audit-message').textContent = '';
+  byId('audit-error').textContent = '';
+}
+
+/** Renderiza contagens gerais e a quantidade viva de mensagens na fila dead-letter. */
+function renderAuditSummary(summary, deadLetterQueue) {
+  const container = byId('audit-summary');
+  container.replaceChildren();
+  const values = [
+    ['Na fila', summary.queued],
+    ['Enviando', summary.processing],
+    ['Aceitos pelo relay', summary.accepted],
+    ['Rejeitados', summary.rejected],
+    ['Aguardando em campaign.dead', deadLetterQueue.messagesReady]
+  ];
+  for (const [label, value] of values) {
+    const card = document.createElement('article');
+    card.className = 'audit-summary-card';
+    const title = document.createElement('span');
+    title.textContent = label;
+    const count = document.createElement('strong');
+    count.textContent = formatNumber(value);
+    card.append(title, count);
+    container.append(card);
+  }
+  byId('dead-letter-queue-count').textContent =
+    `${formatNumber(deadLetterQueue.messagesReady)} aguardando · ${formatNumber(deadLetterQueue.consumers)} consumidores`;
+}
+
+/** Renderiza uma página de destinatários sem interpretar dados da API como HTML. */
+function renderAuditRecipients() {
+  const table = byId('audit-recipients');
+  table.replaceChildren();
+  if (auditRecipients.length === 0) {
+    const row = table.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 7;
+    cell.textContent = 'Nenhum destinatário encontrado para este filtro.';
+  }
+  for (const recipient of auditRecipients) {
+    const row = table.insertRow();
+    const campaign = row.insertCell();
+    campaign.textContent = recipient.subject || recipient.campaign_id;
+    campaign.title = recipient.campaign_id;
+    row.insertCell().textContent = recipient.email;
+    row.insertCell().textContent = recipient.sender_email;
+    row.insertCell().textContent = formatNumber(recipient.batch_number);
+    const status = row.insertCell();
+    status.className = `recipient-status recipient-status-${recipient.status}`;
+    status.textContent = translateStatus(recipient.status);
+    row.insertCell().textContent = recipient.failure_code || '—';
+    row.insertCell().textContent = formatDate(recipient.updated_at);
+  }
+  byId('load-more-recipients').classList.toggle('hidden', !auditRecipientCursor);
+}
+
+/** Renderiza eventos arquivados da dead-letter sem expor o corpo bruto da mensagem. */
+function renderAuditDeadLetters() {
+  const table = byId('audit-dead-letters');
+  table.replaceChildren();
+  if (auditDeadLetters.length === 0) {
+    const row = table.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 6;
+    cell.textContent = 'Nenhum evento dead-letter arquivado.';
+  }
+  for (const event of auditDeadLetters) {
+    const row = table.insertRow();
+    row.insertCell().textContent = formatDate(event.created_at);
+    row.insertCell().textContent = event.subject || event.campaign_id || 'Sem campanha associada';
+    row.insertCell().textContent = event.sender_email || '—';
+    row.insertCell().textContent = event.failure_code;
+    row.insertCell().textContent = event.queue_status === 'published'
+      ? 'Publicado'
+      : 'Publicação pendente';
+    row.insertCell().textContent = event.message_id || '—';
+  }
+  byId('load-more-dead-letters').classList.toggle('hidden', !auditDeadLetterCursor);
+}
+
 /** Renderiza limites globais e delega as métricas individuais dos remetentes. */
 function renderQuotas(quotas) {
   const cards = byId('quota-cards');
@@ -1275,6 +1454,9 @@ function signOut(message = '') {
   byId('user-name').textContent = '';
   byId('login-error').textContent = message;
   byId('campaign-details').replaceChildren();
+  byId('dispatch-audit').classList.add('hidden');
+  byId('open-audit').classList.add('hidden');
+  clearDispatchAudit();
   byId('demo-notice').classList.add('hidden');
   byId('refresh').classList.remove('hidden');
   setCampaignFormDisabled(false);
@@ -1291,6 +1473,7 @@ function translateStatus(status) {
   return ({
     queued: 'Na fila',
     processing: 'Enviando',
+    rejected: 'Rejeitado',
     completed: 'Concluída',
     partial: 'Parcial',
     failed: 'Falhou',
@@ -1482,6 +1665,22 @@ byId('font-size').addEventListener('change', applyFontSize);
 byId('font-family').addEventListener('change', applyFontFamily);
 byId('recipients').addEventListener('input', updateEstimate);
 byId('refresh').addEventListener('click', refreshDashboard);
+byId('open-audit').addEventListener('click', async () => {
+  if (!googleCredential || demoMode) {
+    return;
+  }
+  byId('dispatch-audit').classList.remove('hidden');
+  byId('dispatch-audit').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  await loadDispatchAudit();
+});
+byId('close-audit').addEventListener('click', () => {
+  byId('dispatch-audit').classList.add('hidden');
+  byId('campaign-layout').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+byId('refresh-audit').addEventListener('click', () => loadDispatchAudit());
+byId('audit-status-filter').addEventListener('change', () => loadDispatchAudit());
+byId('load-more-recipients').addEventListener('click', () => loadDispatchAudit('recipients'));
+byId('load-more-dead-letters').addEventListener('click', () => loadDispatchAudit('deadLetters'));
 byId('demo-preview').addEventListener('click', showDemoPreview);
 byId('sign-out').addEventListener('click', () => signOut());
 byId('campaign-list').addEventListener('click', (event) => {

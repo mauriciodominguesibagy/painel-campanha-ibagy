@@ -70,6 +70,13 @@ export async function createQueuePublisher(config, onConnectionLost = () => {}) 
     get isReady() {
       return ready;
     },
+    async getQueueStats(queueName) {
+      if (!ready) {
+        throw new Error('O publicador do RabbitMQ está indisponível.');
+      }
+      const { messageCount, consumerCount } = await channel.checkQueue(queueName);
+      return { messagesReady: messageCount, consumers: consumerCount };
+    },
     publish(queueName, payload, options = {}) {
       if (!ready) {
         return Promise.reject(new Error('O publicador do RabbitMQ está indisponível.'));

@@ -459,6 +459,89 @@ export async function getCampaignRecipients(
   };
 }
 
+/** Retorna contagens globais por estado efetivo de destinatário. */
+export async function getDispatchStatusSummary(pool) {
+  const result = await pool.query(
+    `WITH recipient_statuses AS (
+       SELECT CASE
+                WHEN r.status = 'queued' AND b.status = 'sending' THEN 'processing'
+                WHEN r.status = 'queued' THEN 'queued'
+                WHEN r.status = 'accepted_by_relay' THEN 'accepted'
+                ELSE 'rejected'
+              END AS status
+       FROM campaign_recipients r
+       JOIN campaign_batches b ON b.id = r.batch_id
+     )
+     SELECT COUNT(*) FILTER (WHERE status = 'queued')::INTEGER AS queued,
+            COUNT(*) FILTER (WHERE status = 'processing')::INTEGER AS processing,
+            COUNT(*) FILTER (WHERE status = 'accepted')::INTEGER AS accepted,
+            COUNT(*) FILTER (WHERE status = 'rejected')::INTEGER AS rejected
+     FROM recipient_statuses`
+  );
+  return result.rows[0];
+}
+
+/** Lista destinatários de todas as campanhas com paginação por cursor. */
+export async function getDispatchRecipients(
+  pool,
+  { status = 'all', cursor = null, limit = 100 } = {}
+) {
+  const result = await pool.query(
+    `WITH campaign_recipients_with_status AS (
+       SELECT r.id, r.campaign_id, r.email, r.failure_code, r.updated_at,
+              c.sender_email, c.subject,
+              b.batch_number,
+              CASE
+                WHEN r.status = 'queued' AND b.status = 'sending' THEN 'processing'
+                WHEN r.status = 'queued' THEN 'queued'
+                WHEN r.status = 'accepted_by_relay' THEN 'accepted'
+                ELSE 'rejected'
+              END AS recipient_status
+       FROM campaign_recipients r
+       JOIN campaign_batches b ON b.id = r.batch_id
+       JOIN campaigns c ON c.id = r.campaign_id
+     )
+     SELECT id::TEXT AS cursor, campaign_id, sender_email, subject, email,
+            batch_number, failure_code, updated_at, recipient_status AS status
+     FROM campaign_recipients_with_status
+     WHERE ($1 = 'all' OR recipient_status = $1)
+       AND ($2::BIGINT IS NULL OR id > $2::BIGINT)
+     ORDER BY id
+     LIMIT $3`,
+    [status, cursor, limit + 1]
+  );
+  const hasMore = result.rows.length > limit;
+  const recipients = result.rows.slice(0, limit);
+  return {
+    recipients,
+    hasMore,
+    nextCursor: hasMore ? recipients[recipients.length - 1].cursor : null
+  };
+}
+
+/** Lista eventos de dead letter arquivados, sem ler/retirar mensagens do RabbitMQ. */
+export async function getDeadLetterEvents(pool, { cursor = null, limit = 100 } = {}) {
+  const result = await pool.query(
+    `SELECT d.id::TEXT AS cursor, d.message_id, d.batch_id, b.campaign_id,
+            c.sender_email, c.subject, d.failure_code, d.queue_status,
+            d.created_at, d.published_at
+     FROM dead_letter_events d
+     LEFT JOIN campaign_batches b ON b.id = d.batch_id
+     LEFT JOIN campaigns c ON c.id = b.campaign_id
+     WHERE ($1::BIGINT IS NULL OR d.id > $1::BIGINT)
+     ORDER BY d.id
+     LIMIT $2`,
+    [cursor, limit + 1]
+  );
+  const hasMore = result.rows.length > limit;
+  const events = result.rows.slice(0, limit);
+  return {
+    events,
+    hasMore,
+    nextCursor: hasMore ? events[events.length - 1].cursor : null
+  };
+}
+
 /** Recupera bytes e metadados dos anexos para o worker montar o e-mail. */
 export async function getCampaignAttachments(pool, campaignId) {
   const result = await pool.query(

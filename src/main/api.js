@@ -39,6 +39,7 @@ const app = createEmailApp({
   campaignService,
   googleAuth: createGoogleAuth(config),
   rateLimitMiddleware: createRateLimitMiddleware(database, config),
+  getDeadLetterQueueStats: () => publisher.getQueueStats(config.deadQueue),
   checkReadiness: async () => {
     await database.query('SELECT 1');
     return publisher.isReady;

@@ -5,7 +5,10 @@ import {
   claimOutbox,
   createCampaign,
   markOutboxPublished,
-  getCampaignRecipients
+  getCampaignRecipients,
+  getDispatchStatusSummary,
+  getDispatchRecipients,
+  getDeadLetterEvents
 } from '../src/infrastructure/database/campaign-repository.js';
 import { splitRecipients } from '../src/domain/campaign.js';
 
@@ -42,6 +45,69 @@ test('paginates campaign recipients with a status filter and stable cursor', asy
     status: 'processing',
     cursor: '30',
     limit: 2
+  });
+
+  test('summarizes global recipient statuses from persisted campaign results', async () => {
+    let query;
+    const pool = {
+      async query(sql) {
+        query = sql;
+        return {
+          rows: [{ queued: 2, processing: 1, accepted: 30, rejected: 4 }]
+        };
+      }
+    };
+
+    const summary = await getDispatchStatusSummary(pool);
+
+    assert.match(query, /accepted_by_relay/);
+    assert.match(query, /b\.status = 'sending'/);
+    assert.deepEqual(summary, { queued: 2, processing: 1, accepted: 30, rejected: 4 });
+  });
+
+  test('paginates global dispatch recipients and dead-letter audit events', async () => {
+    const queries = [];
+    const pool = {
+      async query(sql, parameters) {
+        queries.push({ sql, parameters });
+        if (sql.includes('dead_letter_events')) {
+          return {
+            rows: [
+              { cursor: '8', failure_code: 'INVALID_JOB' },
+              { cursor: '9', failure_code: 'INVALID_JOB' }
+            ]
+          };
+        }
+        return {
+          rows: [
+            { cursor: '21', email: 'accepted@example.com', status: 'accepted' },
+            { cursor: '22', email: 'rejected@example.com', status: 'rejected' }
+          ]
+        };
+      }
+    };
+
+    const recipients = await getDispatchRecipients(pool, {
+      status: 'all',
+      cursor: '20',
+      limit: 1
+    });
+    const deadLetters = await getDeadLetterEvents(pool, { cursor: '7', limit: 1 });
+
+    assert.deepEqual(queries.map(({ parameters }) => parameters), [
+      ['all', '20', 2],
+      ['7', 2]
+    ]);
+    assert.deepEqual(recipients, {
+      recipients: [{ cursor: '21', email: 'accepted@example.com', status: 'accepted' }],
+      hasMore: true,
+      nextCursor: '21'
+    });
+    assert.deepEqual(deadLetters, {
+      events: [{ cursor: '8', failure_code: 'INVALID_JOB' }],
+      hasMore: true,
+      nextCursor: '8'
+    });
   });
 
   assert.match(query, /ORDER BY id\s+LIMIT \$4/);

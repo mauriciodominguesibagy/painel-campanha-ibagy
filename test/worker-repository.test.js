@@ -2,6 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPostgresWorkerRepository } from '../src/infrastructure/database/worker-repository.js';
 
+test('records dead-letter events idempotently and marks broker publication', async () => {
+  const queries = [];
+  const pool = {
+    async query(sql, parameters) {
+      queries.push({ sql, parameters });
+      return { rows: [] };
+    }
+  };
+  const repository = createPostgresWorkerRepository(pool);
+  await repository.recordDeadLetterEvent({
+    eventKey: 'fingerprint',
+    messageId: 'batch-message',
+    batchId: '00000000-0000-4000-8000-000000000001',
+    failureCode: 'INVALID_JOB'
+  });
+  await repository.markDeadLetterPublished('fingerprint');
+
+  assert.match(queries[0].sql, /ON CONFLICT \(event_key\) DO NOTHING/);
+  assert.deepEqual(queries[0].parameters, [
+    'fingerprint',
+    'batch-message',
+    '00000000-0000-4000-8000-000000000001',
+    'INVALID_JOB'
+  ]);
+  assert.match(queries[1].sql, /queue_status = 'published'/);
+  assert.deepEqual(queries[1].parameters, ['fingerprint']);
+});
+
 test('resets campaign aging when a queued batch starts processing', async () => {
   const statements = [];
   const batch = {

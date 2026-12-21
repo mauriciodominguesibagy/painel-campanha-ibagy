@@ -21,6 +21,7 @@ tags:
   - name: Health
   - name: Authentication
   - name: Dashboard
+  - name: Audit
   - name: Campaigns
 paths:
   /health/live:
@@ -210,6 +211,77 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: quota_data_unavailable
+
+  /api/audit/dispatches:
+    get:
+      tags: [Audit]
+      operationId: getDispatchAudit
+      summary: Consulta estados globais de destinatários e eventos dead-letter
+      description: |
+        Exige ID token Google de operador autorizado. O resumo cobre todos os
+        destinatários registrados no PostgreSQL; as listas de destinatários e
+        eventos dead-letter são paginadas independentemente por cursor.
+        Os estados dos destinatários representam o estado atual, que pode mudar
+        durante novas tentativas; não são um histórico imutável de cada tentativa.
+
+        A API arquiva metadados de dead-letter para eventos encaminhados após
+        esta versão ser implantada. Mensagens antigas já presentes em RabbitMQ
+        não são migradas automaticamente. O contador messagesReady informa a
+        quantidade atual aguardando na fila campaign.dead, sem consumir mensagens.
+        O arquivo não guarda o corpo bruto da mensagem.
+      security:
+        - googleIdToken: []
+      parameters:
+        - name: status
+          in: query
+          description: Filtra os destinatários; o resumo sempre é global.
+          schema:
+            type: string
+            enum: [all, queued, processing, accepted, rejected]
+            default: all
+        - name: recipientCursor
+          in: query
+          description: Cursor da próxima página de destinatários.
+          schema:
+            type: string
+            pattern: '^[1-9]\d{0,18}$'
+        - name: deadLetterCursor
+          in: query
+          description: Cursor da próxima página de eventos dead-letter.
+          schema:
+            type: string
+            pattern: '^[1-9]\d{0,18}$'
+        - name: limit
+          in: query
+          description: Quantidade máxima por página para cada lista.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+      responses:
+        '200':
+          description: Resumo, páginas de registros e tamanho atual da fila RabbitMQ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DispatchAuditResponse'
+        '400':
+          description: Filtro, limite ou cursor inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Banco de dados ou RabbitMQ indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: dispatch_audit_unavailable
 
   /api/campaigns:
     get:
@@ -612,6 +684,129 @@ components:
       enum: [low, normal, urgent]
       default: normal
       description: Prioridade interna do agendamento; não é prioridade de caixa de entrada.
+
+    DispatchAuditResponse:
+      type: object
+      required: [summary, recipients, deadLetters, deadLetterQueue]
+      properties:
+        summary:
+          type: object
+          required: [queued, processing, accepted, rejected]
+          properties:
+            queued:
+              type: integer
+            processing:
+              type: integer
+            accepted:
+              type: integer
+              description: Aceitos pelo relay SMTP; não confirma entrega na caixa.
+            rejected:
+              type: integer
+        recipients:
+          type: object
+          required: [recipients, hasMore, nextCursor]
+          properties:
+            recipients:
+              type: array
+              items:
+                type: object
+                required:
+                  - cursor
+                  - campaign_id
+                  - sender_email
+                  - subject
+                  - email
+                  - batch_number
+                  - failure_code
+                  - updated_at
+                  - status
+                properties:
+                  cursor:
+                    type: string
+                  campaign_id:
+                    type: string
+                    format: uuid
+                  sender_email:
+                    type: string
+                    format: email
+                  subject:
+                    type: string
+                  email:
+                    type: string
+                    format: email
+                  batch_number:
+                    type: integer
+                  failure_code:
+                    type: [string, 'null']
+                  updated_at:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                    enum: [queued, processing, accepted, rejected]
+            hasMore:
+              type: boolean
+            nextCursor:
+              type: [string, 'null']
+        deadLetters:
+          type: object
+          required: [events, hasMore, nextCursor]
+          properties:
+            events:
+              type: array
+              items:
+                type: object
+                required:
+                  - cursor
+                  - message_id
+                  - batch_id
+                  - campaign_id
+                  - sender_email
+                  - subject
+                  - failure_code
+                  - queue_status
+                  - created_at
+                  - published_at
+                properties:
+                  cursor:
+                    type: string
+                  message_id:
+                    type: [string, 'null']
+                  batch_id:
+                    type: [string, 'null']
+                    format: uuid
+                  campaign_id:
+                    type: [string, 'null']
+                    format: uuid
+                  sender_email:
+                    type: [string, 'null']
+                    format: email
+                  subject:
+                    type: [string, 'null']
+                  failure_code:
+                    type: string
+                  queue_status:
+                    type: string
+                    enum: [pending_publish, published]
+                  created_at:
+                    type: string
+                    format: date-time
+                  published_at:
+                    type: [string, 'null']
+                    format: date-time
+            hasMore:
+              type: boolean
+            nextCursor:
+              type: [string, 'null']
+        deadLetterQueue:
+          type: object
+          required: [messagesReady, consumers]
+          properties:
+            messagesReady:
+              type: integer
+              description: Mensagens aguardando atualmente na fila RabbitMQ.
+            consumers:
+              type: integer
 
     CampaignRequest:
       type: object
