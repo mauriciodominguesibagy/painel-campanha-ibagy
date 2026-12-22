@@ -27,6 +27,8 @@ export function createPostgresRepositories(pool) {
         campaignOperations.getDispatchStatusSummary(pool, ...args),
       getDispatchRecipients: (...args) =>
         campaignOperations.getDispatchRecipients(pool, ...args),
+      resendRejectedDispatchRecipient: (...args) =>
+        campaignOperations.resendRejectedDispatchRecipient(pool, ...args),
       getDeadLetterEvents: (...args) =>
         campaignOperations.getDeadLetterEvents(pool, ...args),
       getCampaignAttachments: (...args) =>

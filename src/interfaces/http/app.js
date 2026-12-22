@@ -179,6 +179,41 @@ export function createEmailApp({
     }
   });
 
+  app.post('/api/audit/dispatches/:recipientId/resend', requireWorkspaceUser, async (req, res) => {
+    const { recipientId } = req.params;
+    if (
+      !/^[1-9]\d{0,18}$/.test(recipientId) ||
+      BigInt(recipientId) > 9223372036854775807n
+    ) {
+      return res.status(400).json({ error: 'invalid_recipient_id' });
+    }
+
+    try {
+      const result = await campaignService.resendRejectedDispatchRecipient(recipientId);
+      if (result.status === 'not_found') {
+        return res.status(404).json({ error: 'recipient_not_found' });
+      }
+      if (result.status === 'not_resendable') {
+        return res.status(409).json({ error: 'recipient_not_resendable' });
+      }
+      if (result.status === 'publishing') {
+        return res.status(409).json({ error: 'recipient_resend_in_progress' });
+      }
+      return res.status(202).json({
+        recipientId: result.recipientId,
+        campaignId: result.campaignId,
+        status: 'queued'
+      });
+    } catch (error) {
+      console.error(JSON.stringify({
+        level: 'error',
+        event: 'dispatch_recipient_resend_failed',
+        code: error.code || 'DATABASE_ERROR'
+      }));
+      return res.status(503).json({ error: 'recipient_resend_unavailable' });
+    }
+  });
+
   // Lista campanhas recentes após reconciliar estados que possam ter ficado desatualizados.
   app.get('/api/campaigns', requireWorkspaceUser, async (req, res) => {
     try {

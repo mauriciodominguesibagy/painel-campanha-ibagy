@@ -8,6 +8,7 @@ import {
   getCampaignRecipients,
   getDispatchStatusSummary,
   getDispatchRecipients,
+  resendRejectedDispatchRecipient,
   getDeadLetterEvents
 } from '../src/infrastructure/database/campaign-repository.js';
 import { splitRecipients } from '../src/domain/campaign.js';
@@ -80,8 +81,22 @@ test('paginates campaign recipients with a status filter and stable cursor', asy
         }
         return {
           rows: [
-            { cursor: '21', email: 'accepted@example.com', status: 'accepted' },
-            { cursor: '22', email: 'rejected@example.com', status: 'rejected' }
+            {
+              cursor: '21',
+              email: 'accepted@example.com',
+              status: 'accepted',
+              can_resend: false,
+              manual_resend_count: 0,
+              last_manual_resend_at: null
+            },
+            {
+              cursor: '22',
+              email: 'rejected@example.com',
+              status: 'rejected',
+              can_resend: true,
+              manual_resend_count: 1,
+              last_manual_resend_at: '2026-12-22T12:00:00.000Z'
+            }
           ]
         };
       }
@@ -98,8 +113,16 @@ test('paginates campaign recipients with a status filter and stable cursor', asy
       ['all', '20', 2],
       ['7', 2]
     ]);
+    assert.match(queries[0].sql, /batch_status IN \('failed', 'partial'\)/);
     assert.deepEqual(recipients, {
-      recipients: [{ cursor: '21', email: 'accepted@example.com', status: 'accepted' }],
+      recipients: [{
+        cursor: '21',
+        email: 'accepted@example.com',
+        status: 'accepted',
+        can_resend: false,
+        manual_resend_count: 0,
+        last_manual_resend_at: null
+      }],
       hasMore: true,
       nextCursor: '21'
     });
@@ -120,6 +143,116 @@ test('paginates campaign recipients with a status filter and stable cursor', asy
     hasMore: true,
     nextCursor: '32'
   });
+});
+
+test('requeues only a rejected recipient from a terminal batch', async () => {
+  const queries = [];
+  const pool = {
+    async connect() {
+      return {
+        async query(sql, parameters = []) {
+          queries.push({ sql, parameters });
+          if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+            return { rowCount: 0, rows: [] };
+          }
+          if (sql.includes('FROM campaign_recipients r')) {
+            return {
+              rows: [{
+                recipient_id: '42',
+                campaign_id: 'campaign-id',
+                batch_id: 'batch-id',
+                recipient_status: 'rejected',
+                batch_status: 'partial'
+              }]
+            };
+          }
+          if (sql.includes('FROM campaign_outbox')) {
+            return { rows: [{ id: 'outbox-id', is_locked: false }] };
+          }
+          return { rowCount: 1, rows: [] };
+        },
+        release() {}
+      };
+    }
+  };
+
+  const result = await resendRejectedDispatchRecipient(pool, '42');
+
+  assert.deepEqual(result, {
+    status: 'queued',
+    recipientId: '42',
+    campaignId: 'campaign-id'
+  });
+  const recipientUpdate = queries.find(({ sql }) =>
+    sql.includes('UPDATE campaign_recipients')
+  );
+  assert.match(recipientUpdate.sql, /WHERE id = \$1 AND status = 'rejected'/);
+  assert.match(recipientUpdate.sql, /manual_resend_count = manual_resend_count \+ 1/);
+  assert.match(recipientUpdate.sql, /last_manual_resend_at = NOW\(\)/);
+  assert.deepEqual(recipientUpdate.parameters, ['42']);
+  assert.equal(queries.some(({ sql }) =>
+    sql.includes('UPDATE campaign_outbox') && sql.includes('published_at = NULL')
+  ), true);
+  assert.equal(queries[queries.length - 1].sql, 'COMMIT');
+});
+
+test('does not requeue accepted, active, or currently publishing recipients', async () => {
+  for (const scenario of [
+    {
+      recipient_status: 'accepted_by_relay',
+      batch_status: 'accepted',
+      outbox: null,
+      expected: 'not_resendable'
+    },
+    {
+      recipient_status: 'rejected',
+      batch_status: 'queued',
+      outbox: null,
+      expected: 'not_resendable'
+    },
+    {
+      recipient_status: 'rejected',
+      batch_status: 'failed',
+      outbox: { id: 'outbox-id', is_locked: true },
+      expected: 'publishing'
+    }
+  ]) {
+    const statements = [];
+    const pool = {
+      async connect() {
+        return {
+          async query(sql) {
+            statements.push(sql);
+            if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+              return { rowCount: 0, rows: [] };
+            }
+            if (sql.includes('FROM campaign_recipients r')) {
+              return {
+                rows: [{
+                  recipient_id: '42',
+                  campaign_id: 'campaign-id',
+                  batch_id: 'batch-id',
+                  recipient_status: scenario.recipient_status,
+                  batch_status: scenario.batch_status
+                }]
+              };
+            }
+            if (sql.includes('FROM campaign_outbox')) {
+              return { rows: scenario.outbox ? [scenario.outbox] : [] };
+            }
+            return { rowCount: 1, rows: [] };
+          },
+          release() {}
+        };
+      }
+    };
+
+    const result = await resendRejectedDispatchRecipient(pool, '42');
+
+    assert.equal(result.status, scenario.expected);
+    assert.equal(statements.some((sql) => sql.includes('UPDATE campaign_recipients')), false);
+    assert.equal(statements.some((sql) => sql.includes('UPDATE campaign_outbox')), false);
+  }
 });
 
 test('replays the same campaign idempotently and rejects a key reused for different content', async () => {

@@ -207,7 +207,7 @@
             <button id="close-audit" class="button button-quiet" type="button">Fechar</button>
           </div>
         </div>
-        <p class="audit-note">“Aceito pelo relay” não confirma entrega na caixa. Os status mostram a situação atual; não são um histórico de cada tentativa. A fila informa mensagens aguardando em campaign.dead.</p>
+        <p class="audit-note">“Aceito pelo relay” não confirma entrega na caixa. Os status mostram a situação atual; não são um histórico de cada tentativa. Corrija a causa da falha antes de reenviar: a ação usa o conteúdo original e reprocessa somente o destinatário selecionado.</p>
         <div id="audit-summary" class="audit-summary-grid" aria-live="polite"></div>
         <section class="audit-list-section">
           <div class="audit-list-heading">
@@ -234,6 +234,8 @@
                   <th>Status</th>
                   <th>Código</th>
                   <th>Atualizado</th>
+                  <th>Reenvio</th>
+                  <th>Ação</th>
                 </tr>
               </thead>
               <tbody id="audit-recipients"></tbody>
