@@ -940,7 +940,11 @@ components:
         html:
           type: string
           maxLength: 200000
-          description: HTML é sanitizado pela API antes de ser enviado.
+          description: |
+            HTML é sanitizado pela API. Use CSS inline; estilos básicos de cor,
+            fonte, tamanho, alinhamento e altura de linha são preservados em
+            elementos de texto comuns. Blocos style, classes e propriedades CSS
+            fora da lista permitida são removidos.
         urgency:
           $ref: '#/components/schemas/Urgency'
         consentConfirmed:
@@ -980,6 +984,7 @@ components:
         html:
           type: string
           maxLength: 200000
+          description: HTML sanitizado; use CSS inline básico, pois blocos style, classes e propriedades CSS não permitidas são removidos.
         urgency:
           type: string
           enum: [low, normal, urgent]

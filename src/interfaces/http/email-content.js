@@ -3,9 +3,11 @@ import xss from 'xss';
 
 const allowedTextColors = new Map([
   ['#000000', '#000000'],
+  ['#333', '#333'],
   ['#d93025', '#d93025'],
   ['#1a73e8', '#1a73e8'],
   ['#188038', '#188038'],
+  ['#174ea6', '#174ea6'],
   ['#f29900', '#f29900'],
   ['rgb(0,0,0)', '#000000'],
   ['rgb(217,48,37)', '#d93025'],
@@ -26,20 +28,21 @@ const campaignHtmlWhitelist = {
   a: ['href', 'title'],
   blockquote: [],
   br: [],
-  div: [],
+  div: ['style'],
   em: [],
-  h1: [],
-  h2: [],
-  h3: [],
+  h1: ['style'],
+  h2: ['style'],
+  h3: ['style'],
   img: ['src', 'alt', 'width', 'style'],
   li: [],
   ol: [],
-  p: [],
+  p: ['style'],
   span: ['style'],
   strong: [],
   u: [],
   ul: []
 };
+const styledTextTags = new Set(['div', 'h1', 'h2', 'h3', 'p', 'span']);
 
 function escapeAttributeValue(value) {
   return value
@@ -69,6 +72,56 @@ function safeUrl(value, allowMailto, allowedInlineCids) {
   }
 }
 
+function safeColor(value) {
+  const normalized = value.toLowerCase().replace(/\s/g, '');
+  return allowedTextColors.get(normalized) || '';
+}
+
+function sanitizeTextStyles(value) {
+  const styles = new Map(value.split(';').map((declaration) => {
+    const separator = declaration.indexOf(':');
+    return separator < 0
+      ? ['', '']
+      : [
+        declaration.slice(0, separator).trim().toLowerCase(),
+        declaration.slice(separator + 1).trim()
+      ];
+  }));
+  const safeStyles = [];
+  const color = safeColor(styles.get('color') || '');
+  if (color) {
+    safeStyles.push(`color:${color}`);
+  }
+  const backgroundColor = safeColor(styles.get('background-color') || '');
+  if (backgroundColor) {
+    safeStyles.push(`background-color:${backgroundColor}`);
+  }
+  const fontSize = styles.get('font-size')?.toLowerCase();
+  if (allowedFontSizes.has(fontSize)) {
+    safeStyles.push(`font-size:${fontSize}`);
+  }
+  const fontFamilyValue = styles.get('font-family')
+    ?.toLowerCase().replace(/["'\s]/g, '');
+  const fontFamily = allowedFontFamilies.get(fontFamilyValue);
+  if (fontFamily) {
+    safeStyles.push(`font-family:${fontFamily}`);
+  }
+  const lineHeight = styles.get('line-height')?.toLowerCase();
+  if (/^\d(?:\.\d{1,2})?$/.test(lineHeight || '') &&
+      Number(lineHeight) >= 0.8 && Number(lineHeight) <= 3) {
+    safeStyles.push(`line-height:${lineHeight}`);
+  }
+  const textAlign = styles.get('text-align')?.toLowerCase();
+  if (['left', 'center', 'right', 'justify'].includes(textAlign)) {
+    safeStyles.push(`text-align:${textAlign}`);
+  }
+  const fontWeight = styles.get('font-weight')?.toLowerCase();
+  if (['normal', 'bold', '400', '500', '600', '700'].includes(fontWeight)) {
+    safeStyles.push(`font-weight:${fontWeight}`);
+  }
+  return safeStyles.join(';');
+}
+
 /** Remove tags executáveis, atributos arbitrários e URLs não HTTPS nas imagens. */
 export function sanitizeCampaignHtml(html, inlineImageCids = []) {
   const allowedInlineCids = new Set(inlineImageCids);
@@ -84,35 +137,8 @@ export function sanitizeCampaignHtml(html, inlineImageCids = []) {
         safeValue = safeUrl(value, false, allowedInlineCids);
       } else if ((tag === 'a' && name === 'title') || (tag === 'img' && name === 'alt')) {
         safeValue = value.slice(0, 300);
-      } else if (tag === 'span' && name === 'style') {
-        const styles = new Map(value.split(';').map((declaration) => {
-          const separator = declaration.indexOf(':');
-          return separator < 0
-            ? ['', '']
-            : [
-              declaration.slice(0, separator).trim().toLowerCase(),
-              declaration.slice(separator + 1).trim()
-            ];
-        }));
-        const safeStyles = [];
-        const colorValue = styles.get('color')?.toLowerCase().replace(/\s/g, '');
-        const color = allowedTextColors.get(colorValue);
-        if (color) {
-          safeStyles.push(`color:${color}`);
-        }
-        const fontSize = styles.get('font-size')?.toLowerCase();
-        if (allowedFontSizes.has(fontSize)) {
-          safeStyles.push(`font-size:${fontSize}`);
-        }
-        const fontFamilyValue = styles.get('font-family')
-          ?.toLowerCase().replace(/["'\s]/g, '');
-        const fontFamily = allowedFontFamilies.get(fontFamilyValue);
-        if (fontFamily) {
-          safeStyles.push(`font-family:${fontFamily}`);
-        }
-        if (safeStyles.length) {
-          safeValue = safeStyles.join(';');
-        }
+      } else if (styledTextTags.has(tag) && name === 'style') {
+        safeValue = sanitizeTextStyles(value);
       } else if (tag === 'img' && name === 'width' && /^\d{1,3}$/.test(value)) {
         const width = Number(value);
         safeValue = width > 0 && width <= 600 ? String(width) : '';

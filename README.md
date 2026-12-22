@@ -20,6 +20,8 @@ O contrato OpenAPI 3.1 está em [openapi.yaml](./openapi.yaml). Ele descreve as 
 
 Para um exemplo de envio por linha de comando com urgência, banner, anexos e imagens inline, consulte [scripts/create-campaign.js](./scripts/create-campaign.js). Edite os valores do objeto `campaign` e execute `node scripts/create-campaign.js` na pasta do projeto. A assinatura Gmail é configurada no servidor e aplicada pelo worker conforme o remetente.
 
+No HTML enviado pela API ou pelo script, use estilos CSS inline. A sanitização preserva estilos básicos seguros em elementos como `div`, títulos, parágrafos e `span` (cor, fonte, tamanho, alinhamento e espaçamento entre linhas). Blocos `<style>`, classes CSS e propriedades fora da lista permitida são removidos.
+
 Para auditar os envios, operadores autenticados pelo Google podem consultar `GET /api/audit/dispatches`. A rota retorna contagens globais por estado, destinatários paginados, eventos dead-letter arquivados e a quantidade de mensagens que ainda aguardam em `campaign.dead`. `accepted` significa aceito pelo relay SMTP, não confirmação de entrega. Os estados dos destinatários são o estado atual e podem mudar durante novas tentativas; não são um histórico imutável de cada tentativa. Os metadados dead-letter passam a ser arquivados após atualizar API e worker com esta versão; mensagens que já estavam na fila não são importadas automaticamente, e o corpo bruto delas não é exposto pela rota.
 
 Para uma explicação detalhada da arquitetura, dos arquivos e do fluxo de envio, além das configurações de DNS, Google Workspace e OAuth, consulte o [Guia completo do projeto](docs/GUIA_COMPLETO.md).

@@ -8,10 +8,24 @@ const campaign = {
   apiUrl: process.env.API_URL || 'http://localhost:9751/api/campaigns',
   senderEmail: 'mauricioadmin@dominiomauricioteste.com.br',
   recipients: ['mauriciosoaresd@hotmail.com', 'contafict64@gmail.com'],
-  subject: 'Teste de campanha',
-  text: 'Mensagem de teste',
-  html: '<h1> TESTE HTML </h1>',
-  bannerUrl: '',
+  subject: 'Atualização da sua campanha',
+  text: `Olá, Maria!
+
+Sua solicitação foi recebida.
+Em caso de dúvidas, responda a este e-mail.`,
+  html: `
+  <div style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+    <h2 style="color: #174ea6;">Olá, Maria!</h2>
+    <p>Sua solicitação foi recebida.</p>
+    <p>Em caso de dúvidas, responda a este e-mail.</p>
+        <img
+      src="cid:banner-1@campaign.local"
+      alt="Banner"
+      style="max-width: 100%; height: auto;"
+    >
+  </div>
+`,
+  bannerUrl: 'https://placehold.co/600x400.png?text=Banner+de+Teste',
   // low, normal, urgent
   urgency: 'urgent',
   // Anexos comuns. Limite combinado: 5 arquivos e 15 MB.
@@ -20,9 +34,8 @@ const campaign = {
     './scripts/filetest.txt'
   ],
   // Imagens inline aceitam JPG, JPEG e PNG; o Content-ID deve aparecer no HTML como cid:...
-  inlineImages: [
-    // Exemplo: { path: './imagens/banner.png', contentId: 'banner-1@campaign.local' }
-  ]
+  inlineImages: [{ path: './scripts/bannerlocaltest.png', contentId: 'banner-1@campaign.local' }]
+  // Exemplo: { path: './imagens/banner.png', contentId: 'banner-1@campaign.local' }
 };
 
 // A assinatura Gmail nao e uma opcao por campanha. Configure a integracao no

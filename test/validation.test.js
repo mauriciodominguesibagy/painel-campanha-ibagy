@@ -81,6 +81,23 @@ test('sanitizes campaign HTML while retaining safe email formatting and HTTPS ba
   assert.match(html, /style="max-width:100%;height:auto;display:block"/);
 });
 
+test('preserves safe inline styles on common content tags and strips unsafe CSS', () => {
+  const html = sanitizeCampaignHtml(
+    '<div style="font-family: Arial, sans-serif; color: #333; line-height: 1.6; ' +
+    'position: fixed; background-image: url(https://bad.example/image)">Conteúdo</div>' +
+    '<h2 style="color: #174ea6;">Título</h2>' +
+    '<p style="text-align: center; font-weight: bold">Parágrafo</p>'
+  );
+
+  assert.match(
+    html,
+    /<div style="color:#333;font-family:Arial, sans-serif;line-height:1\.6">Conteúdo<\/div>/
+  );
+  assert.match(html, /<h2 style="color:#174ea6">Título<\/h2>/);
+  assert.match(html, /<p style="text-align:center;font-weight:bold">Parágrafo<\/p>/);
+  assert.doesNotMatch(html, /position:|background-image:|bad\.example/);
+});
+
 test('allows CID references only when their inline image ID is part of the campaign', () => {
   const contentId = 'c0ffee00-0000-4000-8000-000000000000@campaign.local';
   const html = sanitizeCampaignHtml(
