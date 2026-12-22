@@ -81,9 +81,16 @@ export async function initializeDatabase(pool) {
       status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'accepted_by_relay', 'rejected')),
       failure_code TEXT,
+      manual_resend_count INTEGER NOT NULL DEFAULT 0,
+      last_manual_resend_at TIMESTAMPTZ,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (campaign_id, email)
     );
+
+    ALTER TABLE campaign_recipients
+      ADD COLUMN IF NOT EXISTS manual_resend_count INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE campaign_recipients
+      ADD COLUMN IF NOT EXISTS last_manual_resend_at TIMESTAMPTZ;
 
     CREATE TABLE IF NOT EXISTS dead_letter_events (
       id BIGSERIAL PRIMARY KEY,

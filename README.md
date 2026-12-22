@@ -149,6 +149,8 @@ O app usa uma chave para reconhecer o reenvio da mesma solicitação, por exempl
 
 No painel, entre com uma conta Google autorizada e clique em **Auditoria de envios**, ao lado do histórico de campanhas. A tela mostra contagens globais, filtra e pagina destinatários, lista eventos dead-letter arquivados e informa quantas mensagens aguardam na fila.
 
+Para uma falha terminal, use **Reenviar** na linha do destinatário depois de corrigir a causa (por exemplo, configurar a assinatura Gmail). A ação reprocessa somente aquele destinatário com o conteúdo e os anexos originais; destinatários já aceitos não são reenviados. O botão fica disponível quando o lote terminou em falha ou parcial. A auditoria mantém a marca **Reenviado Nx** e o horário do último reenvio mesmo depois de atualizar o status. O reenvio é enfileirado e pode falhar novamente se a causa não tiver sido corrigida.
+
 Também é possível consultar a rota diretamente pela API:
 
 Use um ID token Google de um operador autorizado; `API_AUTOMATION_TOKEN` autoriza apenas a criação de campanhas. Exemplo PowerShell:
@@ -160,6 +162,8 @@ Invoke-RestMethod -Uri "http://localhost:9751/api/audit/dispatches?status=all&li
 ```
 
 O retorno inclui `summary` com contagens de `queued`, `processing`, `accepted` e `rejected`; `recipients` e `deadLetters` são páginas independentes, cada uma com seu próprio cursor (`recipientCursor` e `deadLetterCursor`). Repita a chamada passando `nextCursor` no parâmetro correspondente enquanto `hasMore` for `true`. `deadLetterQueue.messagesReady` é a contagem atual, sem consumir mensagens do RabbitMQ; os eventos detalhados registrados pela aplicação não guardam o corpo bruto do trabalho.
+
+O campo `recipients[].can_resend` indica se aquele destinatário pode ser reenfileirado. O painel usa `POST /api/audit/dispatches/{recipientId}/resend`, autenticado com ID token Google, para fazer isso.
 
 Para habilitar a rota e o arquivo de metadados dead-letter, atualize API e worker: `docker compose up -d --build api worker`. O esquema do PostgreSQL é atualizado na inicialização; não remova os volumes.
 

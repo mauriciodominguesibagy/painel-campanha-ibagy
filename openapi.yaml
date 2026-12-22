@@ -283,6 +283,84 @@ paths:
               example:
                 error: dispatch_audit_unavailable
 
+  /api/audit/dispatches/{recipientId}/resend:
+    post:
+      tags: [Audit]
+      operationId: resendFailedDispatchRecipient
+      summary: Reenfileira um destinatário rejeitado
+      description: |
+        Exige ID token Google de operador autorizado. Reprocessa somente o
+        destinatário indicado, com o conteúdo e os anexos originais; destinatários
+        já aceitos não são reenviados. Só permite reenvio quando o destinatário
+        está rejeitado e o lote terminou em falha ou parcial. Corrija a causa da
+        rejeição antes de solicitar o reenvio.
+      security:
+        - googleIdToken: []
+      parameters:
+        - name: recipientId
+          in: path
+          required: true
+          description: Cursor numérico do destinatário retornado na auditoria.
+          schema:
+            type: string
+            pattern: '^[1-9]\d{0,18}$'
+      responses:
+        '202':
+          description: Destinatário reenfileirado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recipientId, campaignId, status]
+                properties:
+                  recipientId:
+                    type: string
+                  campaignId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    const: queued
+        '400':
+          description: Identificador inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_recipient_id
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Destinatário não encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: recipient_not_found
+        '409':
+          description: Destinatário não pode ser reenviado ou o lote está sendo publicado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                notResendable:
+                  value:
+                    error: recipient_not_resendable
+                publishing:
+                  value:
+                    error: recipient_resend_in_progress
+        '503':
+          description: Não foi possível preparar o reenvio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: recipient_resend_unavailable
+
   /api/campaigns:
     get:
       tags: [Campaigns]
@@ -720,6 +798,9 @@ components:
                   - failure_code
                   - updated_at
                   - status
+                  - can_resend
+                  - manual_resend_count
+                  - last_manual_resend_at
                 properties:
                   cursor:
                     type: string
@@ -744,6 +825,17 @@ components:
                   status:
                     type: string
                     enum: [queued, processing, accepted, rejected]
+                  can_resend:
+                    type: boolean
+                    description: Indica se o lote terminou e o destinatário pode ser reenfileirado.
+                  manual_resend_count:
+                    type: integer
+                    minimum: 0
+                    description: Quantidade de reenvios manuais solicitados para este destinatário.
+                  last_manual_resend_at:
+                    type: [string, 'null']
+                    format: date-time
+                    description: Data e hora do reenvio manual mais recente.
             hasMore:
               type: boolean
             nextCursor:

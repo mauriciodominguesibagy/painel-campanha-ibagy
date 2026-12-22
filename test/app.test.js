@@ -218,7 +218,14 @@ test('returns global delivery status and dead-letter audit pages to Workspace op
       async getDispatchRecipients(options) {
         assert.deepEqual(options, { status: 'rejected', cursor: '10', limit: 1 });
         return {
-          recipients: [{ cursor: '11', email: 'rejected@example.com', status: 'rejected' }],
+          recipients: [{
+            cursor: '11',
+            email: 'rejected@example.com',
+            status: 'rejected',
+            can_resend: true,
+            manual_resend_count: 1,
+            last_manual_resend_at: '2026-12-22T12:00:00.000Z'
+          }],
           hasMore: true,
           nextCursor: '11'
         };
@@ -260,7 +267,14 @@ test('returns global delivery status and dead-letter audit pages to Workspace op
   assert.deepEqual(await response.json(), {
     summary: { queued: 1, processing: 2, accepted: 30, rejected: 3 },
     recipients: {
-      recipients: [{ cursor: '11', email: 'rejected@example.com', status: 'rejected' }],
+      recipients: [{
+        cursor: '11',
+        email: 'rejected@example.com',
+        status: 'rejected',
+        can_resend: true,
+        manual_resend_count: 1,
+        last_manual_resend_at: '2026-12-22T12:00:00.000Z'
+      }],
       hasMore: true,
       nextCursor: '11'
     },
@@ -277,5 +291,71 @@ test('returns global delivery status and dead-letter audit pages to Workspace op
     { headers: { Authorization: 'Bearer google-id-token' } }
   );
   assert.equal(invalidFilter.status, 400);
+});
+
+test('only authorized Workspace operators can requeue a failed audit recipient', async (t) => {
+  const resendRequests = [];
+  const server = createServer(createEmailApp({
+    config: {
+      authorizedSenders: [],
+      attachmentMaxFiles: 5,
+      attachmentMaxTotalBytes: 15 * 1024 * 1024
+    },
+    campaignService: {
+      async resendRejectedDispatchRecipient(recipientId) {
+        resendRequests.push(recipientId);
+        if (recipientId === '42') {
+          return {
+            status: 'queued',
+            recipientId,
+            campaignId: 'campaign-id'
+          };
+        }
+        return { status: 'not_resendable' };
+      }
+    },
+    googleAuth: {
+      requireWorkspaceUser: (req, res, next) => {
+        if (req.get('authorization') !== 'Bearer google-id-token') {
+          return res.status(401).json({ error: 'authentication_required' });
+        }
+        req.user = { email: 'operator@example.com' };
+        next();
+      }
+    },
+    rateLimitMiddleware: (req, res, next) => next(),
+    checkReadiness: async () => true,
+    getDeadLetterQueueStats: async () => ({ messagesReady: 0, consumers: 0 })
+  }));
+  await new Promise((resolve) => server.listen(0, resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api/audit/dispatches`;
+
+  const unauthorized = await fetch(`${baseUrl}/42/resend`, { method: 'POST' });
+  assert.equal(unauthorized.status, 401);
+
+  const invalidId = await fetch(`${baseUrl}/0/resend`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer google-id-token' }
+  });
+  assert.equal(invalidId.status, 400);
+
+  const success = await fetch(`${baseUrl}/42/resend`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer google-id-token' }
+  });
+  assert.equal(success.status, 202);
+  assert.deepEqual(await success.json(), {
+    recipientId: '42',
+    campaignId: 'campaign-id',
+    status: 'queued'
+  });
+
+  const notResendable = await fetch(`${baseUrl}/43/resend`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer google-id-token' }
+  });
+  assert.equal(notResendable.status, 409);
+  assert.deepEqual(resendRequests, ['42', '43']);
 });
 // Testa endpoints essenciais do painel e a autorização baseada no Google Workspace.

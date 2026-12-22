@@ -49,6 +49,11 @@ const API_ERROR_MESSAGES = {
   invalid_recipient_cursor: 'Não foi possível continuar a lista de destinatários. Atualize a lista e tente novamente.',
   invalid_audit_cursor: 'Não foi possível continuar a auditoria. Atualize os dados e tente novamente.',
   invalid_page_limit: 'O tamanho da página solicitado é inválido.',
+  invalid_recipient_id: 'O identificador do destinatário é inválido.',
+  recipient_not_found: 'O destinatário não foi encontrado.',
+  recipient_not_resendable: 'Este destinatário não está em uma falha que possa ser reenviada.',
+  recipient_resend_in_progress: 'O lote está sendo publicado. Atualize a auditoria e tente novamente.',
+  recipient_resend_unavailable: 'Não foi possível enfileirar o reenvio. Tente novamente.',
   valid_idempotency_key_required: 'Não foi possível identificar a solicitação com segurança. Atualize a página e tente novamente.',
   sender_not_authorized: 'O remetente selecionado não está autorizado.',
   too_many_unique_recipients: 'A campanha excede o limite de destinatários únicos.',
@@ -910,11 +915,13 @@ function renderAuditRecipients() {
   if (auditRecipients.length === 0) {
     const row = table.insertRow();
     const cell = row.insertCell();
-    cell.colSpan = 7;
+    cell.colSpan = 9;
     cell.textContent = 'Nenhum destinatário encontrado para este filtro.';
   }
   for (const recipient of auditRecipients) {
     const row = table.insertRow();
+    const resendCount = Number(recipient.manual_resend_count) || 0;
+    row.classList.toggle('audit-recipient-resent', resendCount > 0);
     const campaign = row.insertCell();
     campaign.textContent = recipient.subject || recipient.campaign_id;
     campaign.title = recipient.campaign_id;
@@ -926,8 +933,74 @@ function renderAuditRecipients() {
     status.textContent = translateStatus(recipient.status);
     row.insertCell().textContent = recipient.failure_code || '—';
     row.insertCell().textContent = formatDate(recipient.updated_at);
+    const resendMarker = row.insertCell();
+    if (resendCount > 0) {
+      const marker = document.createElement('span');
+      marker.className = 'resend-marker';
+      marker.textContent = `Reenviado ${resendCount}x`;
+      if (recipient.last_manual_resend_at) {
+        marker.title = `Último reenvio: ${formatDate(recipient.last_manual_resend_at)}`;
+      }
+      resendMarker.append(marker);
+    } else {
+      resendMarker.textContent = '—';
+    }
+    const action = row.insertCell();
+    if (recipient.status === 'rejected') {
+      const button = document.createElement('button');
+      button.className = 'button button-quiet resend-recipient';
+      button.type = 'button';
+      button.textContent = 'Reenviar';
+      button.dataset.resendRecipientId = recipient.cursor;
+      button.disabled = !recipient.can_resend;
+      if (!recipient.can_resend) {
+        button.title = 'Aguarde a conclusão do lote para reenviar.';
+      }
+      action.append(button);
+    } else {
+      action.textContent = '—';
+    }
   }
   byId('load-more-recipients').classList.toggle('hidden', !auditRecipientCursor);
+}
+
+/** Reenfileira somente o destinatário selecionado após confirmação do operador. */
+async function resendAuditRecipient(recipient, button) {
+  if (!googleCredential || demoMode || button.disabled) {
+    return;
+  }
+  const confirmed = window.confirm(
+    `Reenviar ${recipient.email} com o conteúdo original?\n\n` +
+    'Somente este destinatário será reprocessado. Corrija primeiro a causa da falha.'
+  );
+  if (!confirmed) {
+    return;
+  }
+
+  button.disabled = true;
+  byId('audit-error').textContent = '';
+  byId('audit-message').textContent = 'Enfileirando reenvio…';
+  try {
+    await api(
+      `/api/audit/dispatches/${encodeURIComponent(recipient.cursor)}/resend`,
+      { method: 'POST' }
+    );
+    if (!googleCredential || demoMode) {
+      return;
+    }
+    await loadDispatchAudit();
+    byId('audit-message').textContent = `Reenvio enfileirado para ${recipient.email}.`;
+  } catch (error) {
+    if (!googleCredential || demoMode) {
+      return;
+    }
+    byId('audit-error').textContent = error.message;
+    byId('audit-message').textContent = '';
+  } finally {
+    if (button.isConnected) {
+      button.disabled = false;
+    }
+  }
 }
 
 /** Renderiza eventos arquivados da dead-letter sem expor o corpo bruto da mensagem. */
@@ -1681,6 +1754,18 @@ byId('refresh-audit').addEventListener('click', () => loadDispatchAudit());
 byId('audit-status-filter').addEventListener('change', () => loadDispatchAudit());
 byId('load-more-recipients').addEventListener('click', () => loadDispatchAudit('recipients'));
 byId('load-more-dead-letters').addEventListener('click', () => loadDispatchAudit('deadLetters'));
+byId('audit-recipients').addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-resend-recipient-id]');
+  if (!button) {
+    return;
+  }
+  const recipient = auditRecipients.find(
+    (item) => item.cursor === button.dataset.resendRecipientId
+  );
+  if (recipient) {
+    await resendAuditRecipient(recipient, button);
+  }
+});
 byId('demo-preview').addEventListener('click', showDemoPreview);
 byId('sign-out').addEventListener('click', () => signOut());
 byId('campaign-list').addEventListener('click', (event) => {

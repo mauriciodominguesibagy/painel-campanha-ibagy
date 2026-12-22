@@ -489,8 +489,10 @@ export async function getDispatchRecipients(
   const result = await pool.query(
     `WITH campaign_recipients_with_status AS (
        SELECT r.id, r.campaign_id, r.email, r.failure_code, r.updated_at,
+              r.manual_resend_count, r.last_manual_resend_at,
               c.sender_email, c.subject,
               b.batch_number,
+              b.status AS batch_status,
               CASE
                 WHEN r.status = 'queued' AND b.status = 'sending' THEN 'processing'
                 WHEN r.status = 'queued' THEN 'queued'
@@ -502,7 +504,10 @@ export async function getDispatchRecipients(
        JOIN campaigns c ON c.id = r.campaign_id
      )
      SELECT id::TEXT AS cursor, campaign_id, sender_email, subject, email,
-            batch_number, failure_code, updated_at, recipient_status AS status
+            batch_number, failure_code, updated_at, recipient_status AS status,
+            manual_resend_count, last_manual_resend_at,
+            (recipient_status = 'rejected' AND batch_status IN ('failed', 'partial'))
+              AS can_resend
      FROM campaign_recipients_with_status
      WHERE ($1 = 'all' OR recipient_status = $1)
        AND ($2::BIGINT IS NULL OR id > $2::BIGINT)
@@ -517,6 +522,91 @@ export async function getDispatchRecipients(
     hasMore,
     nextCursor: hasMore ? recipients[recipients.length - 1].cursor : null
   };
+}
+
+/** Reenfileira um destinatário rejeitado sem alterar os destinatários já aceitos. */
+export async function resendRejectedDispatchRecipient(pool, recipientId) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `SELECT r.id::TEXT AS recipient_id, r.campaign_id, r.batch_id,
+              r.status AS recipient_status, b.status AS batch_status
+       FROM campaign_recipients r
+       JOIN campaign_batches b ON b.id = r.batch_id
+       WHERE r.id = $1
+       FOR UPDATE OF r, b`,
+      [recipientId]
+    );
+    const recipient = result.rows[0];
+    if (!recipient) {
+      await client.query('COMMIT');
+      return { status: 'not_found' };
+    }
+    if (
+      recipient.recipient_status !== 'rejected' ||
+      !['failed', 'partial'].includes(recipient.batch_status)
+    ) {
+      await client.query('COMMIT');
+      return { status: 'not_resendable' };
+    }
+
+    const outboxResult = await client.query(
+      `SELECT id, COALESCE(locked_until > NOW(), FALSE) AS is_locked
+       FROM campaign_outbox
+       WHERE batch_id = $1
+       FOR UPDATE`,
+      [recipient.batch_id]
+    );
+    const outbox = outboxResult.rows[0];
+    if (!outbox) {
+      throw new Error('Não foi encontrada uma entrada outbox para o lote rejeitado.');
+    }
+    if (outbox.is_locked) {
+      await client.query('COMMIT');
+      return { status: 'publishing' };
+    }
+
+    await client.query(
+      `UPDATE campaign_recipients
+       SET status = 'queued', failure_code = NULL,
+           manual_resend_count = manual_resend_count + 1,
+           last_manual_resend_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND status = 'rejected'`,
+      [recipientId]
+    );
+    await client.query(
+      `UPDATE campaign_batches
+       SET status = 'queued', attempts = 0, signature_attempts = 0,
+           last_error_code = NULL, updated_at = NOW()
+       WHERE id = $1 AND status IN ('failed', 'partial')`,
+      [recipient.batch_id]
+    );
+    await client.query(
+      `UPDATE campaign_outbox
+       SET created_at = NOW(), published_at = NULL, locked_until = NULL,
+           publish_attempts = 0
+       WHERE id = $1`,
+      [outbox.id]
+    );
+    await client.query(
+      `UPDATE campaigns
+       SET status = 'queued', updated_at = NOW()
+       WHERE id = $1`,
+      [recipient.campaign_id]
+    );
+    await client.query('COMMIT');
+    return {
+      status: 'queued',
+      recipientId: recipient.recipient_id,
+      campaignId: recipient.campaign_id
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** Lista eventos de dead letter arquivados, sem ler/retirar mensagens do RabbitMQ. */
